@@ -1,0 +1,19 @@
+{
+  "name": "@norepfy/pi-wake",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Deliver timers and background events to the originating Pi session.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/norepfy/pi-wake.git"
+  },
+  "keywords": ["pi-package"],
+  "files": ["extensions", "skills"],
+  "pi": {
+    "extensions": ["./extensions/index.ts"],
+    "skills": ["./skills"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
