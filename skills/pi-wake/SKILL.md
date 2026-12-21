@@ -1,6 +1,6 @@
 ---
 name: pi-wake
-description: Remind or wake this Pi conversation later, manage timers, or report completion of a background task. 定时提醒、周期唤醒、取消提醒。
+description: Manage one-time and recurring reminders, or wake this session when tasks finish.
 ---
 
 Use the bundled CLI relative to this skill directory, not the project working directory:
