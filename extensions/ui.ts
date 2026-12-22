@@ -29,7 +29,7 @@ export function footer({ timers, events }: Queue, sending: Set<string>) {
     const waiting = events.filter(e => !sending.has(e.path)).length;
     if (waiting) parts.push(`${waiting}${events.length > batchSize ? "+" : ""} pending`);
     if (waiting < events.length && !sending.has(first?.path)) parts.push("delivering");
-    return parts.length ? "🔔 " + parts.join(" · ") : undefined;
+    return parts.length ? "🕐 " + parts.join(" · ") : undefined;
 }
 
 function timerRow(timer: Timer, sending: Set<string>) {
