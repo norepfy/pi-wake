@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.2.1",
   "description": "Deliver timers and background events to the originating Pi session.",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/norepfy/pi-wake.git"
