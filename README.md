@@ -25,8 +25,16 @@ Restart Pi or run `/reload`, then try:
 /skill:pi-wake List this session's timers.
 ```
 
-In the terminal, the footer shows the next timer and pending events for this session, disappearing when the queue is empty. Run `/wake` to inspect events or select a timer and confirm cancellation without calling the model (press `Esc` to keep it). Events wait while the menu is open. Only reported events are visible, not the processes that produce them.
+The terminal footer shows this session's next timer, running task count and pending events. It disappears when the queue is empty. Run `/wake` to inspect task labels, elapsed times and events without calling the model. Events wait while the menu is open. Timer cancellation defaults to `No`: Enter or Esc keeps the timer. Only an explicit `Yes` cancels it.
+
+To see a task from the moment it starts, wrap the command with `watch`. From the package root in a shell that inherited Pi's session environment:
+
+```sh
+nohup skills/pi-wake/scripts/pi-wake watch --label build -- make >build.log 2>&1 </dev/null &
+```
+
+`watch` waits in the foreground (the example uses `&` to background it), preserves command output and exit status, and reports one `exit_N` event automatically. Don't also call `emit`. Running tasks are read-only in the menu. If the monitor dies, Pi reports the outcome as unknown. The command itself may still be running. Standalone `emit` events appear only after publication.
 
 The extension runs in Pi's interactive and RPC modes. It waits for the current turn to finish and leaves draft input alone. If Pi is closed, resume the same session to catch up. A wake can start a new model turn.
 
-Timers and event metadata are stored under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. The [bundled skill](skills/pi-wake/SKILL.md) documents the CLI. External producers such as `agent-link` can send receipts to the same session; `pi-wake` does not install `agent-link`.
+Timers, task and event metadata are stored under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. The [bundled skill](skills/pi-wake/SKILL.md) documents the CLI. External producers such as `agent-link` can send receipts to the same session; `pi-wake` does not install `agent-link`.

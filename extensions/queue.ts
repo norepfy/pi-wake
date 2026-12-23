@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -85,17 +85,60 @@ async function readTimer(path: string): Promise<Timer | undefined> {
 }
 
 async function readEvent(path: string): Promise<Notice | undefined> {
-    const { source, kind, count, time, channel, next } = JSON.parse(await readFile(path, "utf8"));
+    const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
     if (!validName(source) || !validName(kind) || !positive(count) || !positive(time)) return;
+    if (kind === "watch_lost" && positive(pid)) {
+        return { key: `event:${basename(path)}`, path, text: `${source}: monitor lost; command outcome unknown` };
+    }
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
     return { key: `event:${basename(path)}`, path, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
+}
+
+export interface Running {
+    label: string;
+    started: number;
+}
+
+let bootId: string | undefined;
+
+async function alive(pid: number, birth?: string, boot?: string) {
+    try {
+        process.kill(pid, 0); // Probe without sending a signal.
+        if (!birth || process.platform !== "linux") return true;
+        if (boot) {
+            bootId ??= (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+            if (bootId !== boot) return false;
+        }
+        // Linux /proc field 22 disambiguates recycled PIDs. The command may contain ')'.
+        const info = await readFile(`/proc/${pid}/stat`, "utf8");
+        const fields = info.slice(info.lastIndexOf(")") + 2).split(" ");
+        return fields[0] !== "Z" && fields[19] === birth;
+    } catch (error: any) {
+        if (error.code === "ESRCH") return false;
+        if (error.code === "EPERM" || error.code === "EACCES") return true;
+        throw error;
+    }
+}
+
+async function readRunning(path: string, inbox: string): Promise<Running | undefined> {
+    const { source, started, pid, birth, boot, kind } = JSON.parse(await readFile(path, "utf8"));
+    if (!validName(source)) return;
+    if (kind === "watch_lost") {
+        if (!positive(started) || !positive(pid)) return;
+        if (await alive(pid, birth, boot)) return { label: source, started };
+    } else if (typeof kind !== "string" || !/^exit_\d+$/.test(kind)) return;
+
+    // Recover a dead wrapper or an interrupted move. Only one rename can win.
+    await mkdir(inbox, { recursive: true, mode: 0o700 });
+    await rename(path, join(inbox, basename(path)));
 }
 
 export const batchSize = 50;
 
 export interface Queue {
     timers: Timer[];
+    running: Running[];
     events: Notice[];
 }
 
@@ -103,21 +146,24 @@ export function sessionQueue(session: string) {
     const root = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "pi-wake");
     const jobs = join(root, "jobs", session);
     const inbox = join(root, "inbox", session);
+    const runningDir = join(root, "running", session);
     let future = new Map<string, Timer>();
 
     return async function readQueue(inboxLimit = Infinity): Promise<Queue> {
         // Schedules are immutable. Re-list names for cancellations, and always
         // re-read due jobs (including .ack) before admitting them for delivery.
         const now = Date.now();
-        const [timers, events] = await Promise.all([
+        const [timers, events, running] = await Promise.all([
             collect(jobs, async path => {
                 const cached = future.get(path);
                 return cached && cached.next > now ? cached : readTimer(path);
             }),
             inboxLimit ? collect(inbox, readEvent, inboxLimit) : [],
+            collect(runningDir, path => readRunning(path, inbox)),
         ]);
         future = new Map(timers.filter(t => t.next > now).map(t => [t.path, t]));
         timers.sort((a, b) => a.next - b.next || a.id.localeCompare(b.id));
-        return { timers, events };
+        running.sort((a, b) => a.started - b.started);
+        return { timers, events, running };
     };
 }

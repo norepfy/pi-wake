@@ -68,7 +68,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     pi.registerCommand("wake", {
-        description: "Inspect this session's pending events and manage timers",
+        description: "Inspect running tasks and pending events, or manage timers",
         async handler(_args, ctx) {
             if (openMenu) await openMenu();
             else if (ctx.hasUI) ctx.ui.notify("The wake menu requires an interactive Pi session.", "warning");

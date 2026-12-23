@@ -16,7 +16,7 @@ function remaining(ms: number) {
     return `in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-export function footer({ timers, events }: Queue, sending: Set<string>) {
+export function footer({ timers, events, running }: Queue, sending: Set<string>) {
     const parts = [];
     const first = timers[0];
     if (first) {
@@ -26,6 +26,7 @@ export function footer({ timers, events }: Queue, sending: Set<string>) {
         const when = sending.has(first.path) ? "delivering" : remaining(first.next - Date.now());
         parts.push(`${name} ${when}${repeat}`);
     }
+    if (running.length) parts.push(`${running.length} running`);
     const waiting = events.filter(e => !sending.has(e.path)).length;
     if (waiting) parts.push(`${waiting}${events.length > batchSize ? "+" : ""} pending`);
     if (waiting < events.length && !sending.has(first?.path)) parts.push("delivering");
@@ -38,23 +39,35 @@ function timerRow(timer: Timer, sending: Set<string>) {
     return `${timer.label} · ${when} · ${timer.interval ? "every " + interval(timer.interval) : "once"}`;
 }
 
-export async function manage(ui: ExtensionContext["ui"], { timers, events }: Queue, sending: Set<string>, signal: AbortSignal) {
+function elapsed(started: number) {
+    const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    if (seconds < 60) return seconds + "s";
+    const minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? minutes + "m" : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+export async function manage(ui: ExtensionContext["ui"], { timers, events, running }: Queue, sending: Set<string>, signal: AbortSignal) {
     const rows = [
         ...timers.map(timer => timerRow(timer, sending)),
+        ...running.map(task => `Running · ${task.label} · ${elapsed(task.started)}`),
         ...events.map(event => `${sending.has(event.path) ? "Delivering" : "Pending"} · ${event.text}`),
     ].map((row, i) => `${i + 1}. ${row}`);
-    if (!rows.length) return ui.notify("Wake · No timers or pending events", "info");
+    if (!rows.length) return ui.notify("Wake · No timers, running tasks or pending events", "info");
 
-    const choice = await ui.select("Wake · Select a timer to manage or an event to inspect", rows, { signal });
+    const choice = await ui.select("Wake · Manage a timer or inspect a task or event", rows, { signal });
     if (!choice || signal.aborted) return;
     const index = rows.indexOf(choice);
     const timer = timers[index];
-    if (!timer) return ui.notify(events[index - timers.length].text, "info");
+    if (!timer) {
+        const task = running[index - timers.length];
+        return ui.notify(task ? `${task.label} · Started ${new Date(task.started).toLocaleString()}` : choice, "info");
+    }
     if (sending.has(timer.path) && !timer.interval) return ui.notify("Already delivering · " + timer.text, "info");
 
     const action = timer.interval ? "Cancel future reminders" : "Cancel reminder";
     const details = `${timerRow(timer, sending)}\nJob ${timer.id}`;
-    if (!await ui.confirm(action + "?", details, { signal }) || signal.aborted) return;
+    const answer = await ui.select(`${action}?\n${details}`, ["No", "Yes"], { signal });
+    if (answer !== "Yes" || signal.aborted) return;
     try {
         const cleaned = await cancelTimer(timer);
         if (signal.aborted) return;
