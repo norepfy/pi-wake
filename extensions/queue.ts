@@ -7,6 +7,7 @@ const validName = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
 
 export interface Notice {
+    key: string;
     path: string;
     text: string;
     interval?: number;
@@ -80,7 +81,7 @@ async function readTimer(path: string): Promise<Timer | undefined> {
         });
         if (last >= due) next += (Math.floor((last - due) / interval) + 1) * interval;
     }
-    return { path, id, label, next, interval, text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
+    return { key: `timer:${id}:${next}`, path, id, label, next, interval, text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
 }
 
 async function readEvent(path: string): Promise<Notice | undefined> {
@@ -88,7 +89,7 @@ async function readEvent(path: string): Promise<Notice | undefined> {
     if (!validName(source) || !validName(kind) || !positive(count) || !positive(time)) return;
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
-    return { path, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
+    return { key: `event:${basename(path)}`, path, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
 }
 
 export const batchSize = 50;

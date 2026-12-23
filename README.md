@@ -1,10 +1,12 @@
 # @norepfy/pi-wake
 
-Deliver timers and background events to the Pi session that requested them. The package includes a Pi extension, the `pi-wake` skill and its Python 3 CLI. No separate skill install or TypeScript build is needed.
+[简体中文](README.zh.md)
+
+Deliver timers and background events to the Pi session that requested them. The package includes a Pi extension, the `pi-wake` skill, and its Python 3 CLI—no separate skill install or TypeScript build required.
 
 ## Install
 
-Requires Python 3.8+ on PATH as `python3` (standard library only).
+Requires Python 3.8+ on `PATH` as `python3` (standard library only).
 
 ```sh
 pi install --local git:github.com/norepfy/pi-wake
@@ -23,8 +25,8 @@ Restart Pi or run `/reload`, then try:
 /skill:pi-wake List this session's timers.
 ```
 
-In the terminal, the footer shows the next timer and pending events for this session. It disappears when the queue is empty. Run `/wake` to inspect events or select a timer and confirm cancellation without calling the model. Press Esc to leave it unchanged. Events wait while the menu is open. Only reported events are visible, not the processes that produce them.
+In the terminal, the footer shows the next timer and pending events for this session, disappearing when the queue is empty. Run `/wake` to inspect events or select a timer and confirm cancellation without calling the model (press `Esc` to keep it). Events wait while the menu is open. Only reported events are visible, not the processes that produce them.
 
 The extension runs in Pi's interactive and RPC modes. It waits for the current turn to finish and leaves draft input alone. If Pi is closed, resume the same session to catch up. A wake can start a new model turn.
 
-Timers and event metadata are stored under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. The [bundled skill](skills/pi-wake/SKILL.md) documents the CLI. External producers such as agent-link can send receipts to the same session; pi-wake does not install agent-link.
+Timers and event metadata are stored under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. The [bundled skill](skills/pi-wake/SKILL.md) documents the CLI. External producers such as `agent-link` can send receipts to the same session; `pi-wake` does not install `agent-link`.
