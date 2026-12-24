@@ -5,7 +5,7 @@ import { acknowledge, batchSize, sessionQueue, type Notice } from "./queue.ts";
 import { footer, manage } from "./ui.ts";
 
 const type = "pi-wake";
-const noticeType = "wake-notice";
+const noticeType = "wake";
 
 // Reloaded modules share the producer-facing environment marker.
 const marker = Symbol.for("pi-wake.listeners");
