@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 const validName = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
@@ -149,7 +151,27 @@ export function sessionQueue(session: string) {
     const runningDir = join(root, "running", session);
     let future = new Map<string, Timer>();
 
-    return async function readQueue(inboxLimit = Infinity): Promise<Queue> {
+    // Reserve one writer per session, not per PID. No data is stored here:
+    // SQLite releases the lock on close or process death, including SIGKILL.
+    // Never unlink the lock file: contenders must all lock the same inode.
+    let listener: DatabaseSync | undefined;
+    function listen() {
+        if (listener) return true;
+        const dir = join(root, "listeners");
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const db = new DatabaseSync(join(dir, session + ".lock"));
+        try {
+            db.exec("BEGIN IMMEDIATE");
+            listener = db;
+            return true;
+        } catch (error: any) {
+            db.close();
+            if (error.errcode === 5) return false; // SQLITE_BUSY; retry next poll.
+            throw error;
+        }
+    }
+
+    async function readQueue(inboxLimit = Infinity): Promise<Queue> {
         // Schedules are immutable. Re-list names for cancellations, and always
         // re-read due jobs (including .ack) before admitting them for delivery.
         const now = Date.now();
@@ -165,5 +187,7 @@ export function sessionQueue(session: string) {
         timers.sort((a, b) => a.next - b.next || a.id.localeCompare(b.id));
         running.sort((a, b) => a.started - b.started);
         return { timers, events, running };
-    };
+    }
+
+    return { readQueue, listen, close: () => listener?.close() };
 }

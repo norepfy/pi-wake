@@ -6,6 +6,10 @@ import { footer, manage } from "./ui.ts";
 
 const type = "pi-wake";
 
+// Reloaded modules share the producer-facing environment marker.
+const marker = Symbol.for("pi-wake.listeners");
+const listeners = (process as NodeJS.Process & { [marker]?: Map<string, number> })[marker] ??= new Map<string, number>();
+
 interface Receipt {
     id: string;
     session: string;
@@ -17,6 +21,7 @@ interface Delivery {
     items: Notice[];
     phase: "sent" | "seen" | "answered" | "notice" | "ack";
     settling: boolean;
+    onSettled?: () => void;
     ackAt?: number;
 }
 
@@ -102,6 +107,7 @@ export default function (pi: ExtensionAPI) {
             if (pending === batch && !batch.items.length) pending = undefined;
         } finally {
             batch.settling = false;
+            batch.onSettled?.();
         }
     }
 
@@ -111,8 +117,8 @@ export default function (pi: ExtensionAPI) {
         const session = ctx.sessionManager.getSessionId();
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(session)) return;
         const interactive = ctx.mode === "tui";
-        const readQueue = sessionQueue(session);
-        const previous = deliveries(ctx);
+        const { readQueue, listen, close } = sessionQueue(session);
+        let previous: ReturnType<typeof deliveries> | undefined;
         const current = () => cleanup === dispose && ctx.sessionManager.getSessionId() === session;
         let scanning = false;
         let nextInbox = 0;
@@ -136,6 +142,9 @@ export default function (pi: ExtensionAPI) {
                     return;
                 }
                 if (pending && !interactive) return;
+                // Acquire before scanning: a previous owner may have just acknowledged a batch.
+                const owner = listen();
+                if (!owner && !interactive) return;
                 const now = Date.now();
                 const inboxReady = now >= nextInbox;
                 const queue = await readQueue(interactive ? batchSize + 1 : inboxReady ? batchSize : 0);
@@ -148,17 +157,18 @@ export default function (pi: ExtensionAPI) {
                         status = next;
                     }
                 }
-                if (pending || !ready()) return;
+                if (!owner || pending || !ready()) return;
                 const events = inboxReady ? queue.events.slice(0, batchSize) : [];
                 const timers = queue.timers.filter(job => job.next <= now).slice(0, batchSize);
                 if (!events.length && !timers.length) return;
                 const items = [...timers, ...events];
-                const prior = items.map(item => previous.get(item.key)).find(Boolean);
+                const history = previous ??= deliveries(ctx);
+                const prior = items.map(item => history.get(item.key)).find(Boolean);
                 if (prior) {
                     // Finish just this interrupted batch. Do not advance a repeating
                     // timer past ticks that became due while the session was offline.
                     const recovered = items.filter(item => {
-                        const match = previous.get(item.key);
+                        const match = history.get(item.key);
                         return match?.id === prior.id && match.phase === prior.phase;
                     });
                     const receipt = { session, id: prior.id, keys: recovered.map(item => item.key) };
@@ -205,10 +215,19 @@ export default function (pi: ExtensionAPI) {
         function dispose() {
             clearInterval(timer);
             menu?.abort();
-            if (process.env.PI_WAKE_ACTIVE_SESSION === session) delete process.env.PI_WAKE_ACTIVE_SESSION;
+            // Keep ownership until any in-flight acknowledgement has finished.
+            if (pending?.settling) pending.onSettled = close;
+            else close();
+            const remaining = listeners.get(session)! - 1;
+            if (remaining) listeners.set(session, remaining);
+            else {
+                listeners.delete(session);
+                if (process.env.PI_WAKE_ACTIVE_SESSION === session) delete process.env.PI_WAKE_ACTIVE_SESSION;
+            }
             if (status) ctx.ui.setStatus(type, undefined);
         }
         cleanup = dispose;
+        listeners.set(session, (listeners.get(session) ?? 0) + 1);
         process.env.PI_WAKE_ACTIVE_SESSION = session;
     });
 

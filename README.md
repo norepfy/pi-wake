@@ -6,7 +6,7 @@ Deliver timers and background events to the Pi session that requested them. The 
 
 ## Install
 
-Requires Python 3.8+ on `PATH` as `python3` (standard library only).
+Requires `python3` on `PATH` (Python 3.8+, standard library only) and a Pi runtime with `node:sqlite`. Only one listener per session polls for delivery; another can take over if it exits.
 
 ```sh
 pi install --local git:github.com/norepfy/pi-wake

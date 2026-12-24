@@ -6,7 +6,7 @@
 
 ## 安装
 
-需要 `PATH` 上可执行的 Python 3.8+（`python3`，仅使用标准库）。
+需要 `PATH` 上可执行的 Python 3.8+（`python3`，仅使用标准库）和支持 `node:sqlite` 的 Pi 运行环境。同一会话只由一个实例负责投递，该实例退出后其他实例可接手。
 
 ```sh
 pi install --local git:github.com/norepfy/pi-wake
