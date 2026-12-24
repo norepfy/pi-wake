@@ -174,7 +174,6 @@ export function sessionQueue(session: string) {
         }
     }
 
-    const readInbox = (limit = Infinity) => collect(inbox, readEvent, limit);
     async function readQueue(inboxLimit = Infinity): Promise<Queue> {
         // Schedules are immutable. Re-list names for cancellations, and always
         // re-read due jobs (including .ack) before admitting them for delivery.
@@ -184,7 +183,7 @@ export function sessionQueue(session: string) {
                 const cached = future.get(path);
                 return cached && cached.next > now ? cached : readTimer(path);
             }),
-            inboxLimit ? readInbox(inboxLimit) : [],
+            inboxLimit ? collect(inbox, readEvent, inboxLimit) : [],
             collect(runningDir, path => readRunning(path, inbox)),
         ]);
         future = new Map(timers.filter(t => t.next > now).map(t => [t.path, t]));
@@ -193,5 +192,5 @@ export function sessionQueue(session: string) {
         return { timers, events, running };
     }
 
-    return { readQueue, readInbox, listen, close: () => listener?.close() };
+    return { readQueue, listen, close: () => listener?.close() };
 }

@@ -122,7 +122,7 @@ export default function (pi: ExtensionAPI) {
         const session = ctx.sessionManager.getSessionId();
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(session)) return;
         const interactive = ctx.mode === "tui";
-        const { readQueue, readInbox, listen, close } = sessionQueue(session);
+        const { readQueue, listen, close } = sessionQueue(session);
         let previous: ReturnType<typeof deliveries> | undefined;
         const current = () => cleanup === dispose && ctx.sessionManager.getSessionId() === session;
         let scanning = false;
@@ -206,21 +206,23 @@ export default function (pi: ExtensionAPI) {
         onSettled = async aborted => {
             const batch = pending;
             if (batch && batch.phase !== "seen" && batch.phase !== "answered") return;
-            // Interrupting a turn should not immediately start another one. Fold only
-            // the inbox snapshot into its visible receipt, never jobs or future events.
+            // Interrupting a turn should not immediately start another one.
+            // Report queued events and already-due ticks, never future reminders.
             if (aborted && interactive && listen()) {
                 revision++;
                 merging = true;
                 try {
-                    const queued = await readInbox();
+                    const cutoff = Date.now();
+                    const { events, timers } = await readQueue();
                     if (!current() || pending !== batch) return;
+                    const queued = [...timers.filter(t => t.next <= cutoff), ...events];
                     const active = sending();
                     const history = previous ??= deliveries(ctx);
                     const extra = queued.filter(item => !active.has(item.path) && !history.has(item.key));
                     if (extra.length) {
                         const items = [...(batch?.items ?? []), ...extra];
                         const receipt = { session, id: batch?.receipt.id ?? randomUUID(), keys: items.map(i => i.key) };
-                        pending = { receipt, items, phase: "seen", settling: false };
+                        pending = { receipt, items, phase: "seen", settling: false, ackAt: cutoff };
                     }
                 } finally {
                     merging = false;
