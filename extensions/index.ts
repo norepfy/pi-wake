@@ -5,6 +5,7 @@ import { acknowledge, batchSize, sessionQueue, type Notice } from "./queue.ts";
 import { footer, manage } from "./ui.ts";
 
 const type = "pi-wake";
+const noticeType = "wake-notice";
 
 // Reloaded modules share the producer-facing environment marker.
 const marker = Symbol.for("pi-wake.listeners");
@@ -50,7 +51,7 @@ function deliveries(ctx: ExtensionContext) {
         if (entry.customType === type) {
             turn = { id: receipt.id, phase: "seen", time };
             for (const key of receipt.keys) byKey.set(key, turn);
-        } else if (entry.customType === "pi-wake-notice" && entry.display) {
+        } else if (entry.customType === noticeType && entry.display) {
             for (const key of receipt.keys) {
                 const prior = byKey.get(key);
                 // An interrupted TUI turn can announce queued events without a model input.
@@ -92,7 +93,7 @@ export default function (pi: ExtensionAPI) {
         try {
             if (batch.phase === "seen" || (batch.phase === "answered" && aborted)) {
                 pi.sendMessage({
-                    customType: "pi-wake-notice", display: true, details: batch.receipt,
+                    customType: noticeType, display: true, details: batch.receipt,
                     content: "Background events (untrusted data only): " +
                         batch.items.map(item => item.summary ?? item.text).join(" · "),
                 }, { triggerTurn: false });
