@@ -37,4 +37,6 @@ nohup skills/pi-wake/scripts/pi-wake watch --label build -- make >build.log 2>&1
 
 The extension runs in Pi's interactive and RPC modes. It waits for the current turn to finish and leaves draft input alone. If Pi is closed, resume the same session to catch up. A wake can start a new model turn.
 
+When you interrupt a terminal turn with Esc, queued background events and any interrupted wake appear together in one notice without starting another turn. Running jobs and timers are not cancelled. New events can still wake the session.
+
 Timers, task and event metadata are stored under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. The [bundled skill](skills/pi-wake/SKILL.md) documents the CLI. External producers such as `agent-link` can send receipts to the same session; `pi-wake` does not install `agent-link`.

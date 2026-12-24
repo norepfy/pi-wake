@@ -12,6 +12,7 @@ export interface Notice {
     key: string;
     path: string;
     text: string;
+    summary?: string;
     interval?: number;
 }
 
@@ -94,7 +95,9 @@ async function readEvent(path: string): Promise<Notice | undefined> {
     }
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
-    return { key: `event:${basename(path)}`, path, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
+    const summary = !ref && count === 1 && /^exit_\d+$/.test(kind)
+        ? `${source} ${kind === "exit_0" ? "✓" : kind}` : undefined;
+    return { key: `event:${basename(path)}`, path, summary, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
 }
 
 export interface Running {
@@ -171,6 +174,7 @@ export function sessionQueue(session: string) {
         }
     }
 
+    const readInbox = (limit = Infinity) => collect(inbox, readEvent, limit);
     async function readQueue(inboxLimit = Infinity): Promise<Queue> {
         // Schedules are immutable. Re-list names for cancellations, and always
         // re-read due jobs (including .ack) before admitting them for delivery.
@@ -180,7 +184,7 @@ export function sessionQueue(session: string) {
                 const cached = future.get(path);
                 return cached && cached.next > now ? cached : readTimer(path);
             }),
-            inboxLimit ? collect(inbox, readEvent, inboxLimit) : [],
+            inboxLimit ? readInbox(inboxLimit) : [],
             collect(runningDir, path => readRunning(path, inbox)),
         ]);
         future = new Map(timers.filter(t => t.next > now).map(t => [t.path, t]));
@@ -189,5 +193,5 @@ export function sessionQueue(session: string) {
         return { timers, events, running };
     }
 
-    return { readQueue, listen, close: () => listener?.close() };
+    return { readQueue, readInbox, listen, close: () => listener?.close() };
 }
