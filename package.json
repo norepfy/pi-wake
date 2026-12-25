@@ -9,7 +9,7 @@
     "url": "git+https://github.com/norepfy/pi-wake.git"
   },
   "keywords": ["pi-package"],
-  "files": ["extensions", "skills"],
+  "files": ["extensions", "skills", "assets", "README.zh.md"],
   "pi": {
     "extensions": ["./extensions/index.ts"],
     "skills": ["./skills"]
