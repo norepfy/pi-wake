@@ -7,6 +7,7 @@ import math
 import os
 import re
 import secrets
+import selectors
 import signal
 import subprocess
 import sys
@@ -41,6 +42,8 @@ def arguments():
     commands.add_parser("cancel", help="cancel a timer").add_argument("id")
     watch = commands.add_parser("watch", help="run a command and report its exit status")
     watch.add_argument("--label", type=identifier, required=True)
+    watch.add_argument("--background", action="store_true", help="detach and report startup (POSIX)")
+    watch.add_argument("--log", metavar="PATH", help="new file for background stdout and stderr (default: discard)")
     watch.add_argument("argv", nargs=argparse.REMAINDER, help="-- COMMAND [ARG ...]")
     emit = commands.add_parser("emit", help="publish an event for this session")
     emit.add_argument("--source", type=identifier, default="local")
@@ -98,7 +101,7 @@ def event(source, kind, count=1):
     return dict(source=source, kind=kind, count=count, time=int(time.time()))
 
 
-def run_command(argv):
+def start_command(argv):
     child = None
     pending = None
 
@@ -119,23 +122,26 @@ def run_command(argv):
     # The terminal already sends Ctrl-C to the whole foreground process group.
     if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:
         signal.signal(signal.SIGINT, lambda *_: None)
-    try:
-        child = subprocess.Popen(argv)
-    except OSError as error:
-        print(f"pi-wake: {error}", file=sys.stderr)
-        return 127 if isinstance(error, FileNotFoundError) else 126
+    child = subprocess.Popen(argv)
     if pending:
         forward(pending, None)
-    status = child.wait()
-    return status if status >= 0 else 128 - status
+    return child
 
 
-def watch(path, destination, args):
-    argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
-    if not argv:
-        raise ValueError("expected -- COMMAND [ARG ...]")
+def report_start(fd, error=None):
+    # One atomic pipe write. A lost reader must not stop an already launched job.
+    message = b"started" if error is None else b"error:" + str(error).encode("utf-8", "replace")[:500]
+    try:
+        os.write(fd, message)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def watch(path, destination, label, argv, ready=None):
     # If the monitor dies, the listener can move this exact record to the inbox.
-    marker = event(args.label, "watch_lost")
+    marker = event(label, "watch_lost")
     marker.update(pid=os.getpid(), started=time.time_ns() // 1_000_000)
     if sys.platform == "linux":
         try:
@@ -144,11 +150,30 @@ def watch(path, destination, args):
             marker["boot"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         except (OSError, IndexError):
             pass
-    publish(path, marker)
-    status = run_command(argv)
+    registered = False
+    try:
+        publish(path, marker)
+        registered = True
+        child = start_command(argv)
+    except OSError as error:
+        if ready is not None:
+            if registered:
+                path.unlink()  # On cleanup failure, EOF signals an uncertain outcome.
+            report_start(ready, error)
+            return 1
+        if not registered:
+            raise
+        print(f"pi-wake: {error}", file=sys.stderr)
+        status = 127 if isinstance(error, FileNotFoundError) else 126
+    else:
+        if ready is not None:
+            report_start(ready)
+        status = child.wait()
+        if status < 0:
+            status = 128 - status
     try:
         # Replace before moving: even after a crash there is only one record.
-        publish(path, event(args.label, f"exit_{status}"))
+        publish(path, event(label, f"exit_{status}"))
         ensure_directory(destination.parent)
         try:
             path.replace(destination)
@@ -159,6 +184,58 @@ def watch(path, destination, args):
     except OSError as error:
         print(f"pi-wake: cannot publish exit status: {error}", file=sys.stderr)
     return status
+
+
+def background(path, destination, label, argv, log):
+    if os.name != "posix":
+        raise ValueError("--background requires POSIX")
+    null = os.open(os.devnull, os.O_RDWR)
+    output = null
+    if log is not None:
+        log = str(Path(log).absolute())
+        output = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+    reader, writer = os.pipe()
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    pid = os.fork()
+    if pid == 0:
+        status = 1
+        try:
+            os.setsid()
+            os.dup2(null, 0)
+            os.dup2(output, 1)
+            os.dup2(output, 2)
+            # Keep stdio and the non-inheritable startup pipe. The soft limit
+            # can be hundreds of thousands of fds, even for a tiny CLI.
+            try:
+                limit = max(map(int, os.listdir("/dev/fd"))) + 1
+            except (OSError, ValueError):
+                limit = os.sysconf("SC_OPEN_MAX")
+            os.closerange(3, writer)
+            os.closerange(writer + 1, limit)
+            status = watch(path, destination, label, argv, writer)
+        finally:
+            os._exit(status)
+
+    signal.signal(signal.SIGHUP, previous)
+    os.close(writer)
+    os.close(null)
+    if output != null:
+        os.close(output)
+    receipt = {"id": path.stem, "pid": pid, "log": log}
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(reader, selectors.EVENT_READ)
+            message = os.read(reader, 512) if selector.select(10) else b""
+    except OSError:
+        message = b""
+    finally:
+        os.close(reader)
+    if message == b"started":
+        return dict(receipt, status="started")
+    if message.startswith(b"error:"):
+        return dict(receipt, ok=False, status="failed", error=message[6:].decode("utf-8", "replace"))
+    return dict(receipt, ok=False, status="unknown", error="No startup acknowledgment; command may be running")
 
 
 def main():
@@ -191,13 +268,21 @@ def main():
         return {"id": key, "event": data}
 
     current = os.environ.get("PI_SESSION_ID")
-    if os.environ.get("PI_CODING_AGENT") == "true" and current:
+    if os.environ.get("PI_CODING_AGENT") == "true":
         if os.environ.get("PI_WAKE_ACTIVE_SESSION") != current or session != current:
             raise ValueError("No pi-wake listener for this Pi session. Check PI_WAKE_SESSION_ID, "
                              "install the pi-wake package if needed, then run /reload.")
 
     if args.command == "watch":
-        sys.exit(watch(root / "running" / session / f"{key}.json", destination, args))
+        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        if not argv:
+            raise ValueError("expected -- COMMAND [ARG ...]")
+        path = root / "running" / session / f"{key}.json"
+        if args.background:
+            return background(path, destination, args.label, argv, args.log)
+        if args.log is not None:
+            raise ValueError("--log requires --background")
+        sys.exit(watch(path, destination, args.label, argv))
 
     recurring = args.command == "every"
     if not math.isfinite(args.seconds) or not 0 < args.seconds <= MAX_DATE / 1000:
@@ -215,7 +300,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        print(json.dumps({"ok": True, **main()}))
+        result = {"ok": True, **main()}
     except (OSError, ValueError, RuntimeError) as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}))
+        result = {"ok": False, "error": str(exc)}
+    print(json.dumps(result))
+    if not result["ok"]:
         raise SystemExit(1)

@@ -34,15 +34,24 @@ Active worker vs offline catchup: while Pi is running (interactive or RPC, one l
 <details>
 <summary>Watch a background command</summary>
 
-Wrap a command from the package root in a shell that inherited Pi's session environment:
+Ask in Pi:
 
-```sh
-nohup skills/pi-wake/scripts/pi-wake watch --label build -- make >build.log 2>&1 </dev/null &
+```text
+/skill:pi-wake Run make in the background, log to build.log, and wake me when it finishes.
 ```
 
-`watch` waits in the foreground (`&` backgrounds it), preserves output and exit status, and reports one `exit_N` event automatically—do not also call `emit`.
+Or run the CLI directly from the package root in a shell that inherited Pi's session environment:
 
-If a `watch` monitor dies, Pi reports the outcome as unknown while the command itself may still be running. Standalone `emit` events appear only after publication.
+```sh
+skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build -- make
+```
+
+- **Foreground (default):** `watch --label NAME -- COMMAND [ARG...]` waits for the command, keeps its output and exit code, and automatically reports one `exit_N` event. Non-existent programs print an error to stderr, exit `127`, and still report `exit_127`.
+- **Background (`--background`, POSIX only):** Checks Pi's session environment before detaching, runs a detached monitor protected against `SIGHUP`, and disconnects stdin. It records one running marker in `/wake` and reports one `exit_N` event when the command finishes (while Pi is closed, delivery waits until the session resumes). Labels use 1–64 ASCII letters, digits, underscores, or hyphens.
+- **Log file (`--log PATH`):** Available only with `--background`. Captures combined stdout/stderr into a new `0600` file resolved relative to the caller's cwd, and refuses existing files. Without `--log`, background output is discarded. If the command fails to start after the file is created, the new log file may remain empty.
+- **Background startup result:** After the marker is recorded and the command starts, the CLI prints valid JSON such as `{"ok": true, "id": "...", "pid": 1234, "log": "/abs/path", "status": "started"}` (`pid` is the monitor PID, separate from timers; `log` is the absolute path or `null`). `"started"` confirms launch only—not completion or delivery.
+- **Background failures and unknown outcomes:** Known background startup failures exit nonzero with JSON and emit no exit event. A missing or lost startup acknowledgment exits nonzero with `status: "unknown"` and `id`; the command may still be running, so avoid blindly retrying. If the monitor dies later, Pi reports the outcome as unknown while the command itself may still be running.
+- **Standalone events:** `emit` publishes a single event to the session inbox when called.
 
 </details>
 

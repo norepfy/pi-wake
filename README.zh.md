@@ -34,15 +34,24 @@ pi install --local npm:pi-buff-wake
 <details>
 <summary>监控后台命令</summary>
 
-在继承了 Pi 会话环境的包根目录下，用 `watch` 包裹命令：
+在 Pi 中直接发起请求：
 
-```sh
-nohup skills/pi-wake/scripts/pi-wake watch --label build -- make >build.log 2>&1 </dev/null &
+```text
+/skill:pi-wake 在后台运行 make，日志写到 build.log，完成后提醒我。
 ```
 
-`watch` 在前台等待命令结束（示例用 `&` 放到后台），保留输出和退出码，结束时自动上报一次 `exit_N`，无需再调用 `emit`。
+或在继承了 Pi 会话环境的包根目录下直接运行 CLI：
 
-如果 `watch` 监控进程意外退出，Pi 会提示结果未知，但命令本身可能仍在运行。单独使用 `emit` 时，事件仅在上报后可见。
+```sh
+skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build -- make
+```
+
+- **默认前台模式：**`watch --label NAME -- COMMAND [ARG...]` 等待命令结束，保留输出和退出码，并自动上报一次 `exit_N`。找不到可执行文件时会向 stderr 输出错误、以 `127` 退出，并仍上报 `exit_127`。
+- **后台模式（`--background`，仅 POSIX）：**分离前校验 Pi 会话环境，在独立会话中运行屏蔽 `SIGHUP` 的监控进程并关闭标准输入。它会在 `/wake` 中记录一条运行中标记，并在命令结束时上报一次 `exit_N`（Pi 关闭期间不会自动唤醒，恢复会话后补收）。标签使用 1–64 个 ASCII 字母、数字、下划线或连字符。
+- **日志文件（`--log PATH`）：**仅与 `--background` 配合使用。将合并后的 stdout/stderr 写入相对调用方当前目录解析的新建 `0600` 文件，拒绝覆盖已有文件。未指定 `--log` 时丢弃后台输出。若文件创建后命令启动失败，该新建日志文件可能为空。
+- **后台启动结果：**标记写入且命令启动后，CLI 返回有效 JSON，例如 `{"ok": true, "id": "...", "pid": 1234, "log": "/abs/path", "status": "started"}`（`pid` 为监控进程 PID，与定时器无关；`log` 为绝对路径或 `null`）。`"started"` 仅确认已启动，不代表已完成或已投递。
+- **后台失败与未知状态：**已知的后台启动失败会非零退出并输出 JSON，不会产生退出事件。启动确认缺失或丢失时会非零退出，返回 `status: "unknown"` 和 `id`；命令可能仍在运行，请勿盲目重试。若监控进程在启动后意外退出，Pi 会提示结果未知，但命令本身可能仍在运行。
+- **独立事件：**`emit` 在调用时向当前会话收件箱发布一条事件。
 
 </details>
 
