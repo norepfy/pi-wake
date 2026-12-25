@@ -70,6 +70,13 @@ export default function (pi: ExtensionAPI) {
     let onSettled: ((aborted: boolean) => Promise<void>) | undefined;
     let cleanup: (() => void) | undefined;
 
+    // The main editor is empty during other extensions' dialogs. Pi emits
+    // outermost prompt pairs asynchronously; an end can arrive before a
+    // delayed start, so balance the events instead of latching a boolean.
+    let prompts = 0;
+    pi.on("ui_prompt_start", () => { prompts++; });
+    pi.on("ui_prompt_end", () => { prompts--; });
+
     function stop() {
         cleanup?.();
         cleanup = undefined;
@@ -135,7 +142,8 @@ export default function (pi: ExtensionAPI) {
         const sending = () => new Set(pending?.items.map(item => item.path));
 
         // Read the footer even while busy, but never dispatch into a draft or a dialog.
-        const ready = () => !menu && ctx.isIdle() && !ctx.hasPendingMessages() && (!interactive || !ctx.ui.getEditorText());
+        const ready = () => !menu && prompts === 0 && ctx.isIdle() && !ctx.hasPendingMessages() &&
+            (!interactive || !ctx.ui.getEditorText());
         async function poll() {
             if (scanning || merging || !current() || (!interactive && !ready())) return;
             const version = revision;
