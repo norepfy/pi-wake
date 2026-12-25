@@ -15,10 +15,10 @@ Deliver timers and background events back to the Pi session that requested them.
 Requires `python3` (3.8+, stdlib only) and Pi with `node:sqlite`.
 
 ```sh
-pi install --local git:github.com/norepfy/pi-wake
+pi install --local npm:pi-buff-wake
 ```
 
-Omit `--local` for user scope. Uninstall with `pi remove --local git:github.com/norepfy/pi-wake`. For local dev, install a trusted checkout you keep in place: `pi install --local /absolute/path/to/pi-wake`.
+Omit `--local` for user scope. Choose one source (Git alternative, also used by `pibuff`: `pi install --local git:github.com/norepfy/pi-wake`). Before switching sources, remove the old one first in its original scope (`pi remove --local npm:pi-buff-wake` or `pi remove --local git:github.com/norepfy/pi-wake`). For local dev, install a trusted checkout you keep in place: `pi install --local /absolute/path/to/pi-wake`.
 
 ## Quick start
 

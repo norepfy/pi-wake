@@ -1,6 +1,5 @@
 {
-  "name": "@norepfy/pi-wake",
-  "private": true,
+  "name": "pi-buff-wake",
   "version": "0.3.3",
   "description": "Deliver timers and background events to the originating Pi session.",
   "license": "SEE LICENSE IN LICENSE",
@@ -11,6 +10,7 @@
   "keywords": ["pi-package"],
   "files": ["extensions", "skills", "assets", "README.zh.md"],
   "pi": {
+    "image": "https://raw.githubusercontent.com/norepfy/pi-buff/cf74a90a539a19be178462eb4ffbb2b61cd3116f/assets/pi-wake.png",
     "extensions": ["./extensions/index.ts"],
     "skills": ["./skills"]
   },
