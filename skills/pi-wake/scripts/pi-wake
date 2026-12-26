@@ -89,7 +89,9 @@ def list_jobs(directory):
                 try:
                     last = int(path.with_suffix(".json.ack").read_text(encoding="ascii"))
                 except FileNotFoundError:
-                    last = path.stat().st_mtime_ns // 1_000_000  # Legacy schedules.
+                    if not path.exists():  # Cancelled during the scan.
+                        continue
+                    last = 0
                 if last >= due:
                     due += ((last - due) // interval + 1) * interval
             yield dict(id=path.stem, label=job["label"], due=due, interval=interval)

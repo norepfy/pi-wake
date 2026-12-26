@@ -80,7 +80,8 @@ async function readTimer(path: string): Promise<Timer | undefined> {
     if (interval) {
         const last = await readFile(path + ".ack", "utf8").then(Number, async error => {
             if (error.code !== "ENOENT") throw error;
-            return Math.floor((await stat(path)).mtimeMs); // Pre-sidecar schedules.
+            await stat(path); // A concurrent cancellation also removes the acknowledgement.
+            return 0;
         });
         if (last >= due) next += (Math.floor((last - due) / interval) + 1) * interval;
     }
