@@ -141,9 +141,8 @@ export default function (pi: ExtensionAPI) {
         let revision = 0;
         const sending = () => new Set(pending?.items.map(item => item.path));
 
-        // Read the footer even while busy, but never dispatch into a draft or a dialog.
-        const ready = () => !menu && prompts === 0 && ctx.isIdle() && !ctx.hasPendingMessages() &&
-            (!interactive || !ctx.ui.getEditorText());
+        // Custom messages bypass the editor. Only submitted work and dialogs block delivery.
+        const ready = () => !menu && prompts === 0 && ctx.isIdle() && !ctx.hasPendingMessages();
         async function poll() {
             if (scanning || merging || !current() || (!interactive && !ready())) return;
             const version = revision;

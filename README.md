@@ -59,7 +59,7 @@ skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build 
 <summary>Behavior and edge cases</summary>
 
 - **Footer & `/wake`:** Footer shows the next timer, running task count, and pending events, hiding when empty. `/wake` inspects labels, elapsed times, and events without calling the model (events wait while open). Running tasks are read-only; timer cancellation defaults to `No`—only explicit `Yes` cancels.
-- **Delivery & listener:** Only one listener per session polls for delivery; another can take over if it exits. Automatic delivery waits while Pi reports an extension prompt (including persistent custom dialogs) or a TUI draft; built-in selectors that do not report events are outside this guarantee.
+- **Delivery & listener:** Only one listener per session polls for delivery; another can take over if it exits. Typing or leaving spaces in the editor does not block delivery. Wake-ups leave your draft untouched and unsent. Delivery still waits while Pi reports an extension prompt (including persistent custom dialogs); built-in selectors that do not report events are outside this guarantee.
 - **Esc interruption:** Interrupting a terminal turn with Esc combines queued events, due reminders, and the interrupted wake into one notice without starting another turn. Background jobs keep running; new events and future reminders (including recurring timers) can still wake the session.
 - **Storage & external producers:** Metadata lives under `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`, grouped by session. Full CLI: [bundled skill](skills/pi-wake/SKILL.md). External producers such as `agent-link` can send receipts to the same session; `pi-wake` does not install `agent-link`.
 
