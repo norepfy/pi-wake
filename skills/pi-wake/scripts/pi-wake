@@ -32,20 +32,25 @@ def identifier(value):
 
 
 def arguments():
-    parser = Parser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("after", "every"):
-        schedule = commands.add_parser(name, help="schedule one reminder" if name == "after" else "repeat a reminder")
+    parser = Parser(
+        description="Current session. Use short, non-sensitive names.",
+        epilog="watch waits by default; completion reports exit_N. Background (POSIX) "
+               "discards output unless logged to a new file. 'started' confirms launch only, "
+               "not completion. 'unknown' may still be running; don't retry blindly.",
+    )
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND", title="Commands", required=True)
+    for name, hint in (("after", "once"), ("every", "repeat, >=1s")):
+        schedule = commands.add_parser(name, help=f"SECONDS [--label NAME] ({hint})")
         schedule.add_argument("seconds", type=float)
         schedule.add_argument("--label", type=identifier, default="timer", help="short, non-sensitive identifier")
-    commands.add_parser("list", help="list this session's timers")
-    commands.add_parser("cancel", help="cancel a timer").add_argument("id")
-    watch = commands.add_parser("watch", help="run a command and report its exit status")
+    commands.add_parser("list", help="show timers")
+    commands.add_parser("cancel", help="ID (timers only)").add_argument("id")
+    watch = commands.add_parser("watch", help="--label NAME [--background [--log PATH]] -- COMMAND [ARG ...]")
     watch.add_argument("--label", type=identifier, required=True)
     watch.add_argument("--background", action="store_true", help="detach and report startup (POSIX)")
     watch.add_argument("--log", metavar="PATH", help="new file for background stdout and stderr (default: discard)")
     watch.add_argument("argv", nargs=argparse.REMAINDER, help="-- COMMAND [ARG ...]")
-    emit = commands.add_parser("emit", help="publish an event for this session")
+    emit = commands.add_parser("emit", help="[--source NAME] [--kind NAME] [--count N] (standalone event)")
     emit.add_argument("--source", type=identifier, default="local")
     emit.add_argument("--kind", type=identifier, default="event")
     emit.add_argument("--count", type=int, default=1)
