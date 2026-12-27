@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const validName = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
@@ -10,7 +10,6 @@ const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
 
 export interface Notice {
     key: string;
-    jobId?: string;
     path: string;
     text: string;
     event: { key: string; state: "progress" | "result" | "failure" | "unknown"; time?: number };
@@ -97,7 +96,7 @@ async function readTimer(path: string): Promise<Timer | undefined> {
 async function readEvent(path: string): Promise<Notice | undefined> {
     const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
     if (!validName(source) || !validName(kind) || !positive(count) || !positive(time)) return;
-    const notice = { key: `event:${basename(path)}`, jobId: basename(path, ".json"), path };
+    const notice = { key: `event:${basename(path)}`, path };
     const exitKey = "wake:exit:" + source;
     if (kind === "watch_lost" && positive(pid)) {
         return { ...notice, event: { key: exitKey, state: "unknown" },
@@ -161,7 +160,7 @@ export interface Queue {
 }
 
 export function sessionQueue(session: string) {
-    const root = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "pi-wake");
+    const root = resolve(homedir(), process.env.PI_WAKE_ROOT || ".cache/pi-wake");
     const jobs = join(root, "jobs", session);
     const inbox = join(root, "inbox", session);
     const runningDir = join(root, "running", session);
@@ -205,5 +204,5 @@ export function sessionQueue(session: string) {
         return { timers, events, running };
     }
 
-    return { readQueue, listen, close: () => listener?.close() };
+    return { root, readQueue, listen, close: () => listener?.close() };
 }

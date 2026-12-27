@@ -18,7 +18,7 @@
 pi install --local npm:pi-buff-wake
 ```
 
-去掉 `--local` 即为用户级安装。仅选择一种来源（Git 备选，也是 `pibuff` 使用的来源：`pi install --local git:github.com/norepfy/pi-wake`）。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
+去掉 `--local` 即为用户级安装。同一来源可同时安装到两个范围，受信任项目中已启用的项目版优先。仅选择一种来源（Git 备选，也是 `pibuff` 使用的来源：`pi install --local git:github.com/norepfy/pi-wake`）。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
 
 ## 快速开始
 
@@ -60,9 +60,9 @@ skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build 
 
 - **底栏与 `/wake`：**底栏显示下一个定时器、运行中任务数和待处理事件，队列为空时隐藏。`/wake` 查看任务名称、已运行时间和事件，不调用模型（菜单打开期间暂缓投递）。运行中任务只读；取消定时器默认选 `No`，仅明确选 `Yes` 才会取消。
 - **投递与监听：**同一会话只由一个实例轮询投递，退出后其他实例可接手。输入中的文字或空格不会阻塞唤醒，草稿不会被改动或发送。Pi 报告扩展弹窗（含持久自定义对话框）时仍会暂停投递；不上报事件的内置选择器不在保证范围内。
-- **可选的后台任务关联：** 负责投递的监听实例通过 `pi:background-jobs` 查询告知其他扩展，哪些 `watch --background` 或已启用唤醒的任务可以等待。外部程序可在成功的 Shell 调用中输出整行 `{"status":"submitted","wake":true,"wakeId":"<32 个小写十六进制字符>"}`（也可放在顶层数组中），并用同一 ID 发送收件箱事件。只有实际投递才会报告对应 ID，定时提醒、重放历史或复制通知都不算。没有扩展发起查询时，提醒和事件照常投递。如与 `pi-goal` 配合使用，请一同更新两个扩展；排队的结果现在通过 `message_start` 关联。
 - **Esc 中止：**交互终端按 Esc 中止当前轮次时，积压事件、到期提醒与当前唤醒合并为一条通知，不再启动模型。后台任务继续运行，新事件、未来提醒和重复定时器的下一次触发仍可正常唤醒。
-- **移出队列的唤醒：**按 Esc 或取回排队消息可能移除唤醒。若后续轮次结束时仍未收到该唤醒，监听实例会显示事件而不启动新一轮，等 Pi 记录通知后才清理。Pi 仍可能稍后投递原始输入；只有原始输入会报告任务 ID，通知不会。监听实例不会重发。对于无法确认送达的实时输入，等待中的扩展可通过 `pi:background-job-unconfirmed` 得知风险并提示你，不会因此重新启动任务。
-- **存储与外部事件源：**元数据按会话保存在 `${XDG_CACHE_HOME:-~/.cache}/pi-wake/`。完整 CLI 见[内置技能](skills/pi-wake/SKILL.md)。`agent-link` 等外部事件源可向同一会话发送回执，`pi-wake` 不会自动安装 `agent-link`。
+- **移出队列的唤醒：**按 Esc 或取回排队消息可能移除唤醒。若后续轮次结束时仍未收到该唤醒，监听实例会显示事件而不启动新一轮，等 Pi 记录通知后才清理。Pi 仍可能稍后投递原始输入，监听实例不会重发。
+- **存储与升级：**默认目录为 `~/.cache/pi-wake`，不随项目的 `XDG_CACHE_HOME` 改变。以前使用自定义缓存目录的用户，如需保留待处理事件和定时器，请在**启动 Pi 和事件源之前**将 `PI_WAKE_ROOT` 设为原 `pi-wake` 目录的绝对路径。扩展和技能请一同更新。[命令行说明](skills/pi-wake/SKILL.md)。
+- **外部事件：**每个事件以独立 JSON 文件原子写入 `$PI_WAKE_ROOT/inbox/<会话 ID>/`，无监听器时默认目录也相同。只写元数据：`source`、`kind`、`count` 和以秒为单位的 Unix 时间戳 `time`。写入不等于已送达。当前监听会话由 `PI_WAKE_ACTIVE_SESSION` 标明；在 Pi 内如设置 `PI_WAKE_SESSION_ID`，必须与工具的 `PI_SESSION_ID` 一致。启用后，原会话可补收积压提醒，包括安装前写入的提醒。
 
 </details>

@@ -250,7 +250,14 @@ def main():
     session = os.environ.get("PI_WAKE_SESSION_ID", os.environ.get("PI_SESSION_ID", ""))
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):
         raise ValueError("missing, disabled or invalid PI_WAKE_SESSION_ID / PI_SESSION_ID")
-    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "pi-wake"
+    active = os.environ.get("PI_WAKE_ACTIVE_SESSION") == session
+    if os.environ.get("PI_CODING_AGENT") == "true":
+        # Offline operations still belong to this session, never an inherited override.
+        needs_listener = args.command in ("after", "every", "watch")
+        if session != os.environ.get("PI_SESSION_ID") or (needs_listener and not active):
+            raise ValueError("No matching Pi session or listener. Check PI_WAKE_SESSION_ID, "
+                             "install the pi-wake package if needed, then run /reload.")
+    root = Path.home() / (os.environ.get("PI_WAKE_ROOT") or ".cache/pi-wake")
     jobs = root / "jobs" / session
 
     if args.command == "list":
@@ -273,12 +280,6 @@ def main():
         data = event(args.source, args.kind, args.count)
         publish(destination, data)
         return {"id": key, "event": data}
-
-    current = os.environ.get("PI_SESSION_ID")
-    if os.environ.get("PI_CODING_AGENT") == "true":
-        if os.environ.get("PI_WAKE_ACTIVE_SESSION") != current or session != current:
-            raise ValueError("No pi-wake listener for this Pi session. Check PI_WAKE_SESSION_ID, "
-                             "install the pi-wake package if needed, then run /reload.")
 
     if args.command == "watch":
         argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
