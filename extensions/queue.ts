@@ -10,10 +10,13 @@ const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
 
 export interface Notice {
     key: string;
+    jobId?: string;
     path: string;
     text: string;
+    event: { key: string; state: "progress" | "result" | "failure" | "unknown"; time?: number };
     summary?: string;
     interval?: number;
+    next?: number;
 }
 
 // Keep schedules immutable: publishing a tick must never recreate a cancelled job.
@@ -24,7 +27,8 @@ export async function acknowledge(item: Notice, now: number) {
         const ack = item.path + ".ack";
         const tmp = ack + "." + randomUUID();
         try {
-            await writeFile(tmp, String(now), { mode: 0o600, flag: "wx" });
+            // Even if the clock moved back, never offer this exact tick again.
+            await writeFile(tmp, String(Math.max(now, item.next ?? 0)), { mode: 0o600, flag: "wx" });
             await rename(tmp, ack);
         } finally {
             await unlink(tmp).catch(() => {});
@@ -85,20 +89,28 @@ async function readTimer(path: string): Promise<Timer | undefined> {
         });
         if (last >= due) next += (Math.floor((last - due) / interval) + 1) * interval;
     }
-    return { key: `timer:${id}:${next}`, path, id, label, next, interval, text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
+    return { key: `timer:${id}:${next}`, path, id, label, next, interval,
+        event: { key: "wake:timer:" + id, state: "progress", time: next },
+        text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
 }
 
 async function readEvent(path: string): Promise<Notice | undefined> {
     const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
     if (!validName(source) || !validName(kind) || !positive(count) || !positive(time)) return;
+    const notice = { key: `event:${basename(path)}`, jobId: basename(path, ".json"), path };
+    const exitKey = "wake:exit:" + source;
     if (kind === "watch_lost" && positive(pid)) {
-        return { key: `event:${basename(path)}`, path, text: `${source}: monitor lost; command outcome unknown` };
+        return { ...notice, event: { key: exitKey, state: "unknown" },
+            text: `${source}: monitor lost; command outcome unknown` };
     }
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
-    const summary = !ref && count === 1 && /^exit_\d+$/.test(kind)
-        ? `${source} ${kind === "exit_0" ? "✓" : kind}` : undefined;
-    return { key: `event:${basename(path)}`, path, summary, text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
+    const exit = /^exit_\d+$/.test(kind);
+    const key = (exit ? exitKey : `wake:event:${kind}:${source}`) + (ref ? ":" + channel : "");
+    const state = !exit ? "progress" : kind === "exit_0" ? "result" : "failure";
+    const summary = !ref && count === 1 && exit ? `${source} ${state === "result" ? "✓" : kind}` : undefined;
+    return { ...notice, event: { key, state, time: time * 1000 }, summary,
+        text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
 }
 
 export interface Running {
