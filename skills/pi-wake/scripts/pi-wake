@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -31,6 +32,18 @@ def identifier(value):
     return value
 
 
+def valid_label(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 64 and bool(value.strip())
+            and all(unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp")
+                    and (unicodedata.category(c) != "Cf" or c in "\u200c\u200d") for c in value))
+
+
+def label(value):
+    if not valid_label(value):
+        raise argparse.ArgumentTypeError("expected a nonblank, single-line label of 1–64 characters without controls")
+    return value
+
+
 def arguments():
     parser = Parser(
         description="Current session. Use short, non-sensitive names.",
@@ -42,11 +55,11 @@ def arguments():
     for name, hint in (("after", "once"), ("every", "repeat, >=1s")):
         schedule = commands.add_parser(name, help=f"SECONDS [--label NAME] ({hint})")
         schedule.add_argument("seconds", type=float)
-        schedule.add_argument("--label", type=identifier, default="timer", help="short, non-sensitive identifier")
+        schedule.add_argument("--label", type=label, default="timer", help="short, non-sensitive label")
     commands.add_parser("list", help="show timers")
     commands.add_parser("cancel", help="ID (timers only)").add_argument("id")
     watch = commands.add_parser("watch", help="--label NAME [--background [--log PATH]] -- COMMAND [ARG ...]")
-    watch.add_argument("--label", type=identifier, required=True)
+    watch.add_argument("--label", type=label, required=True)
     watch.add_argument("--background", action="store_true", help="detach and report startup (POSIX)")
     watch.add_argument("--log", metavar="PATH", help="new file for background stdout and stderr (default: discard)")
     watch.add_argument("argv", nargs=argparse.REMAINDER, help="-- COMMAND [ARG ...]")
@@ -86,7 +99,7 @@ def list_jobs(directory):
         try:
             job = json.loads(path.read_text(encoding="utf-8"))
             due, interval = job["due"], job["interval"]
-            if (job["id"] != path.stem or not NAME.fullmatch(job["label"])
+            if (job["id"] != path.stem or not valid_label(job["label"])
                     or type(due) is not int or not 0 < due <= MAX_DATE
                     or type(interval) is not int or (interval != 0 and interval < 1000)):
                 continue

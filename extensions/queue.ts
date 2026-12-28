@@ -6,6 +6,9 @@ import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const validName = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+// Labels are display text, not file names, channel IDs or instructions.
+const validLabel = (v: unknown) => typeof v === "string" && !!v.trim() && Array.from(v).length <= 64
+    && !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{Cf}/u.test(v);
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
 
 export interface Notice {
@@ -77,7 +80,7 @@ async function collect<T>(dir: string, read: (path: string) => Promise<T | undef
 async function readTimer(path: string): Promise<Timer | undefined> {
     const { id, label, interval, due } = JSON.parse(await readFile(path, "utf8"));
     if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id) || basename(path) !== id + ".json" ||
-        !validName(label) || !positive(due) || due > 8_640_000_000_000_000 ||
+        !validLabel(label) || !positive(due) || due > 8_640_000_000_000_000 ||
         !Number.isSafeInteger(interval) || (interval !== 0 && interval < 1000)) return;
     let next = due;
     if (interval) {
@@ -95,7 +98,9 @@ async function readTimer(path: string): Promise<Timer | undefined> {
 
 async function readEvent(path: string): Promise<Notice | undefined> {
     const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
-    if (!validName(source) || !validName(kind) || !positive(count) || !positive(time)) return;
+    const exit = /^exit_\d+$/.test(kind);
+    if (!validName(kind) || !positive(count) || !positive(time)) return;
+    if (!(exit || kind === "watch_lost" ? validLabel(source) : validName(source))) return;
     const notice = { key: `event:${basename(path)}`, path };
     const exitKey = "wake:exit:" + source;
     if (kind === "watch_lost" && positive(pid)) {
@@ -104,7 +109,6 @@ async function readEvent(path: string): Promise<Notice | undefined> {
     }
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
-    const exit = /^exit_\d+$/.test(kind);
     const key = (exit ? exitKey : `wake:event:${kind}:${source}`) + (ref ? ":" + channel : "");
     const state = !exit ? "progress" : kind === "exit_0" ? "result" : "failure";
     const summary = !ref && count === 1 && exit ? `${source} ${state === "result" ? "✓" : kind}` : undefined;
@@ -140,7 +144,7 @@ async function alive(pid: number, birth?: string, boot?: string) {
 
 async function readRunning(path: string, inbox: string): Promise<Running | undefined> {
     const { source, started, pid, birth, boot, kind } = JSON.parse(await readFile(path, "utf8"));
-    if (!validName(source)) return;
+    if (!validLabel(source)) return;
     if (kind === "watch_lost") {
         if (!positive(started) || !positive(pid)) return;
         if (await alive(pid, birth, boot)) return { label: source, started };

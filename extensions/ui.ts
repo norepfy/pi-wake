@@ -20,7 +20,8 @@ export function footer({ timers, events, running }: Queue, sending: Set<string>)
     const parts = [];
     const first = timers[0];
     if (first) {
-        const label = first.label.length > 18 ? first.label.slice(0, 17) + "…" : first.label;
+        const chars = Array.from(first.label);
+        const label = chars.length > 18 ? chars.slice(0, 17).join("") + "…" : first.label;
         const name = timers.length > 1 ? `${timers.length} · next` : label;
         const repeat = first.interval ? " · every " + interval(first.interval) : "";
         const when = sending.has(first.path) ? "delivering" : remaining(first.next - Date.now());
