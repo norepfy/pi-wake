@@ -2,7 +2,7 @@
   "name": "pi-buff-wake",
   "version": "0.5.2",
   "description": "Deliver timers and background events to the originating Pi session.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/norepfy/pi-wake.git"
