@@ -101,22 +101,27 @@ async function readEvent(path: string): Promise<Notice | undefined> {
     const exit = /^exit_\d+$/.test(kind);
     if (!validName(kind) || !positive(count) || !positive(time)) return;
     if (!(exit || kind === "watch_lost" ? validLabel(source) : validName(source))) return;
-    const notice = { key: `event:${basename(path)}`, path };
-    const exitKey = "wake:exit:" + source;
+    const id = basename(path, ".json");
+    const notice = { key: `event:${id}.json`, path };
+    // A watch keeps this name from registration through recovery/completion.
+    // Other standalone producers can likewise publish under a stable event name.
+    const eventKey = "wake:inbox:" + id;
     if (kind === "watch_lost" && positive(pid)) {
-        return { ...notice, event: { key: exitKey, state: "unknown" },
-            text: `${source}: monitor lost; command outcome unknown` };
+        return { ...notice, event: { key: eventKey, state: "unknown" },
+            text: `${source}: monitor lost; command outcome unknown (job ${id})` };
     }
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
-    const key = (exit ? exitKey : `wake:event:${kind}:${source}`) + (ref ? ":" + channel : "");
+    const key = ref && !exit ? `wake:event:${kind}:${source}:${channel}` : eventKey;
     const state = !exit ? "progress" : kind === "exit_0" ? "result" : "failure";
-    const summary = !ref && count === 1 && exit ? `${source} ${state === "result" ? "✓" : kind}` : undefined;
+    const tag = ref && !exit ? "" : ` (${exit ? "job" : "event"} ${id})`;
+    const summary = !ref && count === 1 && exit ? `${source} ${state === "result" ? "✓" : kind}${tag}` : undefined;
     return { ...notice, event: { key, state, time: time * 1000 }, summary,
-        text: `${source}: ${ref}${when}: ${count} new ${kind}(s)` };
+        text: `${source}: ${ref}${when}: ${count} new ${kind}(s)${tag}` };
 }
 
 export interface Running {
+    id: string;
     label: string;
     started: number;
 }
@@ -147,7 +152,7 @@ async function readRunning(path: string, inbox: string): Promise<Running | undef
     if (!validLabel(source)) return;
     if (kind === "watch_lost") {
         if (!positive(started) || !positive(pid)) return;
-        if (await alive(pid, birth, boot)) return { label: source, started };
+        if (await alive(pid, birth, boot)) return { id: basename(path, ".json"), label: source, started };
     } else if (typeof kind !== "string" || !/^exit_\d+$/.test(kind)) return;
 
     // Recover a dead wrapper or an interrupted move. Only one rename can win.

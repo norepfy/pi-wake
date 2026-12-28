@@ -50,7 +50,7 @@ function elapsed(started: number) {
 export async function manage(ui: ExtensionContext["ui"], { timers, events, running }: Queue, sending: Set<string>, signal: AbortSignal) {
     const rows = [
         ...timers.map(timer => timerRow(timer, sending)),
-        ...running.map(task => `Running · ${task.label} · ${elapsed(task.started)}`),
+        ...running.map(task => `Running · ${task.label} · ${elapsed(task.started)} · Job ${task.id}`),
         ...events.map(event => `${sending.has(event.path) ? "Delivering" : "Pending"} · ${event.text}`),
     ].map((row, i) => `${i + 1}. ${row}`);
     if (!rows.length) return ui.notify("Wake · No timers, running tasks or pending events", "info");
@@ -61,7 +61,7 @@ export async function manage(ui: ExtensionContext["ui"], { timers, events, runni
     const timer = timers[index];
     if (!timer) {
         const task = running[index - timers.length];
-        return ui.notify(task ? `${task.label} · Started ${new Date(task.started).toLocaleString()}` : choice, "info");
+        return ui.notify(task ? `${task.label} · Started ${new Date(task.started).toLocaleString()} · Job ${task.id}` : choice, "info");
     }
     if (sending.has(timer.path) && !timer.interval) return ui.notify("Already delivering · " + timer.text, "info");
 
