@@ -15,10 +15,10 @@
 需要 `python3`（3.8+，仅标准库）和支持 `node:sqlite` 的 Pi 运行环境。
 
 ```sh
-pi install --local npm:pi-buff-wake
+pi install --local git:github.com/norepfy/pi-wake
 ```
 
-去掉 `--local` 即为用户级安装。同一来源可同时安装到两个范围，受信任项目中已启用的项目版优先。仅选择一种来源（Git 备选，也是 `pibuff` 使用的来源：`pi install --local git:github.com/norepfy/pi-wake`）。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
+去掉 `--local` 即为用户级安装。同一来源可同时安装到两个范围，受信任项目中已启用的项目版优先。以上是 `pibuff` 使用的 Git 来源。npm 版（`pi install --local npm:pi-buff-wake`）的 0.5.2 不含 `pi:background-events` 任务 ID 联动。全局和项目请用同一来源。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
 
 ## 快速开始
 
