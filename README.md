@@ -29,7 +29,7 @@ Restart Pi or run `/reload`, then try a reminder:
 /skill:pi-wake List this session's timers.
 ```
 
-Active worker vs offline catchup: while Pi is running (interactive or RPC, one listener per session), it actively polls and wakes the session when the current turn ends—potentially starting a new model turn. If Pi is closed, nothing wakes it automatically; resume the same session later to catch up on missed reminders and events.
+Active worker vs offline catchup: while Pi is running (interactive or RPC, one listener per session), it actively polls and wakes the session when the current turn ends—potentially starting a new model turn. If Pi is closed, nothing wakes it automatically; resume the same session later to catch up on missed reminders and events. The `pi:background-events` event lets extensions correlate live notices with job IDs. Neither a notice nor its ID proves completion or grants access.
 
 <details>
 <summary>Watch a background command</summary>
@@ -59,7 +59,7 @@ skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build 
 <details>
 <summary>Behavior and edge cases</summary>
 
-- **Footer & `/wake`:** Footer shows the next timer, running task count, and pending events, hiding when empty. `/wake` inspects labels, elapsed times, and events without calling the model (events wait while open). Running tasks are read-only; timer cancellation defaults to `No`—only explicit `Yes` cancels.
+- **Footer & `/wake`:** The footer shows `😴` followed by the next timer, running task count, and pending events. It hides this status when the queue is empty. `/wake` inspects labels, elapsed times, and events without calling the model (events wait while open). Running tasks are read-only; timer cancellation defaults to `No`—only explicit `Yes` cancels.
 - **Delivery & listener:** Only one listener per session polls for delivery; another can take over if it exits. Typing or leaving spaces in the editor does not block delivery. Wake-ups leave your draft untouched and unsent. Delivery still waits while Pi reports an extension prompt (including persistent custom dialogs); built-in selectors that do not report events are outside this guarantee.
 - **Esc interruption:** Interrupting a terminal turn with Esc combines queued events, due reminders, and the interrupted wake into one notice without starting another turn. Background jobs keep running; new events and future reminders (including recurring timers) can still wake the session.
 - **Removed wake-ups:** Esc or dequeuing can remove a queued wake-up. If a later run finishes without receiving it, the listener shows the events without starting another turn and clears them only after Pi records the notice. Pi may still deliver the deferred original; the listener does not resend it.

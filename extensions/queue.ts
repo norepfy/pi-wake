@@ -12,6 +12,7 @@ const validLabel = (v: unknown) => typeof v === "string" && !!v.trim() && Array.
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0;
 
 export interface Notice {
+    id: string;
     key: string;
     path: string;
     text: string;
@@ -102,7 +103,7 @@ async function readEvent(path: string): Promise<Notice | undefined> {
     if (!validName(kind) || !positive(count) || !positive(time)) return;
     if (!(exit || kind === "watch_lost" ? validLabel(source) : validName(source))) return;
     const id = basename(path, ".json");
-    const notice = { key: `event:${id}.json`, path };
+    const notice = { id, key: `event:${id}.json`, path };
     // A watch keeps this name from registration through recovery/completion.
     // Other standalone producers can likewise publish under a stable event name.
     const eventKey = "wake:inbox:" + id;
