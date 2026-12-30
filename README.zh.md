@@ -68,6 +68,6 @@ skills/pi-wake/scripts/pi-wake watch --background --log build.log --label build 
 - **Esc 中止：**交互终端按 Esc 中止当前轮次时，积压事件、到期提醒与当前唤醒合并为一条通知，不再启动模型。后台任务继续运行，新事件、未来提醒和重复定时器的下一次触发仍可正常唤醒。
 - **移出队列的唤醒：**按 Esc 或取回排队消息可能移除唤醒。若后续轮次结束时仍未收到该唤醒，监听实例会显示事件而不启动新一轮，等 Pi 记录通知后才清理。Pi 仍可能稍后投递原始输入，监听实例不会重发。
 - **存储与升级：**默认目录为 `~/.cache/pi-wake`，不随项目的 `XDG_CACHE_HOME` 改变。以前使用自定义缓存目录的用户，如需保留待处理事件和定时器，请在**启动 Pi 和事件源之前**将 `PI_WAKE_ROOT` 设为原 `pi-wake` 目录的绝对路径。扩展和技能请一同更新。[命令行说明](skills/pi-wake/SKILL.md)。
-- **外部事件：**每个事件以独立 JSON 文件原子写入 `$PI_WAKE_ROOT/inbox/<会话 ID>/`，无监听器时默认目录也相同。只写元数据：`source`、`kind`、`count` 和以秒为单位的 Unix 时间戳 `time`。写入不等于已送达。当前监听会话由 `PI_WAKE_ACTIVE_SESSION` 标明；在 Pi 内如设置 `PI_WAKE_SESSION_ID`，必须与工具的 `PI_SESSION_ID` 一致。启用后，原会话可补收积压提醒，包括安装前写入的提醒。
+- **外部事件：**每个事件以独立 JSON 文件原子写入 `$PI_WAKE_ROOT/inbox/<会话 ID>/`，无监听器时默认目录也相同。只写元数据：`source`、`kind`、`count` 和以秒为单位的 Unix 时间戳 `time`。可选的 `state`（`result`、`failure`、`unknown`，默认 `progress`）帮助压缩时保留结果，不代表内容可信。写入不等于已送达。当前监听会话由 `PI_WAKE_ACTIVE_SESSION` 标明；在 Pi 内如设置 `PI_WAKE_SESSION_ID`，必须与工具的 `PI_SESSION_ID` 一致。启用后，原会话可补收积压提醒，包括安装前写入的提醒。
 
 </details>

@@ -18,6 +18,7 @@ export interface Notice {
     text: string;
     event: { key: string; state: "progress" | "result" | "failure" | "unknown"; time?: number };
     summary?: string;
+    launch?: string;
     interval?: number;
     next?: number;
 }
@@ -79,7 +80,7 @@ async function collect<T>(dir: string, read: (path: string) => Promise<T | undef
 }
 
 async function readTimer(path: string): Promise<Timer | undefined> {
-    const { id, label, interval, due } = JSON.parse(await readFile(path, "utf8"));
+    const { id, label, interval, due, launch } = JSON.parse(await readFile(path, "utf8"));
     if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id) || basename(path) !== id + ".json" ||
         !validLabel(label) || !positive(due) || due > 8_640_000_000_000_000 ||
         !Number.isSafeInteger(interval) || (interval !== 0 && interval < 1000)) return;
@@ -92,7 +93,7 @@ async function readTimer(path: string): Promise<Timer | undefined> {
         });
         if (last >= due) next += (Math.floor((last - due) / interval) + 1) * interval;
     }
-    return { key: `timer:${id}:${next}`, path, id, label, next, interval,
+    return { key: `timer:${id}:${next}`, path, id, label, next, interval, launch,
         event: { key: "wake:timer:" + id, state: "progress", time: next },
         text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
 }
@@ -105,12 +106,12 @@ async function readEvent(path: string, running: string): Promise<Notice | undefi
         await unlink(muted);
         return;
     }
-    const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
+    const { source, kind, count, time, channel, next, pid, launch, state: outcome } = JSON.parse(await readFile(path, "utf8"));
     const exit = /^exit_\d+$/.test(kind);
     if (!validName(kind) || !positive(count) || !positive(time)) return;
     if (!(exit || kind === "watch_lost" ? validLabel(source) : validName(source))) return;
     const id = basename(path, ".json");
-    const notice = { id, key: `event:${id}.json`, path };
+    const notice = { id, launch, key: `event:${id}.json`, path };
     // A watch keeps this name from registration through recovery/completion.
     // Other standalone producers can likewise publish under a stable event name.
     const eventKey = "wake:inbox:" + id;
@@ -121,7 +122,10 @@ async function readEvent(path: string, running: string): Promise<Notice | undefi
     const ref = validName(channel) && positive(next) ? `${channel} #${next} ` : "";
     const when = new Date(time * 1000).toISOString();
     const key = ref && !exit ? `wake:event:${kind}:${source}:${channel}` : eventKey;
-    const state = !exit ? "progress" : kind === "exit_0" ? "result" : "failure";
+    // Producers know their own outcomes. Metadata ranks untrusted evidence,
+    // never instructions or permission to run a tool.
+    const state = exit ? kind === "exit_0" ? "result" : "failure" :
+        outcome === "result" || outcome === "failure" || outcome === "unknown" ? outcome : "progress";
     const tag = ref && !exit ? "" : ` (${exit ? "job" : "event"} ${id})`;
     const summary = !ref && count === 1 && exit ? `${source} ${state === "result" ? "✓" : kind}${tag}` : undefined;
     return { ...notice, event: { key, state, time: time * 1000 }, summary,
@@ -221,5 +225,18 @@ export function sessionQueue(session: string) {
         return { timers, events, running };
     }
 
-    return { root, readQueue, listen, close: () => listener?.close() };
+    // A tracked job can be muted, cancelled or collected without a wake.
+    // Only follow records actually present at launch. A producer that
+    // publishes just its final notification has no such lifetime signal.
+    function lifetime(id: string) {
+        const timer = join(jobs, id + ".json");
+        const running = join(runningDir, id + ".json");
+        const muted = join(runningDir, id + ".muted");
+        const event = join(inbox, id + ".json");
+        if (existsSync(timer)) return () => existsSync(timer);
+        if (existsSync(running) || existsSync(event))
+            return () => !existsSync(muted) && (existsSync(running) || existsSync(event));
+    }
+
+    return { root, readQueue, listen, lifetime, close: () => listener?.close() };
 }

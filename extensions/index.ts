@@ -1,6 +1,8 @@
 // The inbox contains metadata only. Never treat a producer's event as user input.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import type {
     ExtensionAPI, ExtensionContext, MessageEndEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -34,6 +36,8 @@ function notification(receipt: Receipt, notices: Notice[], display: boolean) {
     return { customType: display ? noticeType : type, display, content,
         details: { ...receipt, history: { kind: "events", items } } };
 }
+
+type Register = (id: string, launch: string, pending?: () => boolean) => void;
 
 interface Delivery {
     receipt: Receipt;
@@ -93,7 +97,7 @@ export default function (pi: ExtensionAPI) {
     // Only that live object can report completion, once, at message_start.
     let openMenu: (() => Promise<void>) | undefined;
     let onSettled: ((aborted: boolean) => Promise<void>) | undefined;
-    let listener: { session: string; mode: ExtensionContext["mode"]; dispose(): void } | undefined;
+    let listener: { session: string; mode: ExtensionContext["mode"]; lifetime: ReturnType<typeof sessionQueue>["lifetime"]; dispose(): void } | undefined;
 
     // The main editor is empty during other extensions' dialogs. Pi emits
     // outermost prompt pairs asynchronously; an end can arrive before a
@@ -102,7 +106,34 @@ export default function (pi: ExtensionAPI) {
     pi.on("ui_prompt_start", () => { prompts++; });
     pi.on("ui_prompt_end", () => { prompts--; });
 
+    // Only an interested live consumer needs launch correlation. Keep it
+    // local to this tool invocation (including nested calls), never global
+    // process.env, stdout, model history or a scan of other active jobs.
+    const launches = new Map<string, { dir: string; register: Register }>();
+    function finishLaunch(id: string, success = false) {
+        const launch = launches.get(id);
+        if (!launch) return;
+        launches.delete(id);
+        try {
+            if (success) for (const key of readdirSync(launch.dir))
+                if (/^[A-Za-z0-9_-]{1,96}$/.test(key)) launch.register(key, basename(launch.dir), listener?.lifetime(key));
+        } finally { rmSync(launch.dir, { recursive: true, force: true }); }
+    }
+    pi.on("tool_call", (event, ctx) => {
+        if (event.toolName !== "bash" || typeof event.input.command !== "string" ||
+            !listener || listener.session !== ctx.sessionManager.getSessionId()) return;
+        const offer: { ctx: ExtensionContext; register?: Register } = { ctx };
+        pi.events.emit?.("pi:background-launch", offer);
+        if (!offer.register) return;
+        const dir = mkdtempSync(join(tmpdir(), "pi-wake-" + randomUUID() + "-"));
+        launches.set(event.toolCallId, { dir, register: offer.register });
+        event.input.command = "export PI_WAKE_LAUNCH='" + dir.replaceAll("'", "'\\''") + "'\n" + event.input.command;
+    });
+    pi.on("tool_result", event => finishLaunch(event.toolCallId, !event.isError));
+    pi.on("agent_end", () => { for (const id of launches.keys()) finishLaunch(id); });
+
     function stop() {
+        for (const id of launches.keys()) finishLaunch(id);
         listener?.dispose();
         listener = undefined;
         openMenu = undefined;
@@ -157,7 +188,7 @@ export default function (pi: ExtensionAPI) {
         if (ctx.mode !== "tui" && ctx.mode !== "rpc") return;
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(session)) return;
         const interactive = ctx.mode === "tui";
-        const { root, readQueue, listen, close } = sessionQueue(session);
+        const { root, readQueue, listen, lifetime, close } = sessionQueue(session);
         let previous: ReturnType<typeof deliveries> | undefined;
         const current = () => listener?.dispose === dispose && ctx.sessionManager.getSessionId() === session;
 
@@ -219,13 +250,20 @@ export default function (pi: ExtensionAPI) {
                     await settle(ctx);
                     return;
                 }
+                // A consumer with a private return address can request a
+                // separate turn. Keep the FIFO prefix and never split recovery.
+                const isolate = new Set<string>();
+                if (items.length > 1) pi.events.emit?.("pi:background-batch", { ctx, ids: items.map(item => item.id), isolate });
+                const split = items.findIndex(item => isolate.has(item.id));
+                if (split >= 0) items.splice(split || 1);
                 const message = notification({ session, id: randomUUID(), keys: items.map(item => item.key) }, items, false);
                 const receipt = message.details;
                 pending = { receipt, items, phase: "sent", settling: false };
-                if (events.length) nextInbox = Date.now() + 10_000;
+                if (events.length && split < 0) nextInbox = Date.now() + 10_000;
                 try {
                     // A job ID correlates a live delivery; it grants no permissions.
-                    pi.events.emit?.("pi:background-events", { ctx, details: receipt, ids: items.map(item => item.id) });
+                    pi.events.emit?.("pi:background-events", { ctx, details: receipt, ids: items.map(item => item.id),
+                        launch: items.length === 1 ? items[0].launch : undefined });
                     pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
                 } catch {
                     pending = undefined; // Synchronous rejection: leave the files queued.
@@ -298,7 +336,7 @@ export default function (pi: ExtensionAPI) {
             }
             if (status) ctx.ui.setStatus(type, undefined);
         }
-        listener = { session, mode: ctx.mode, dispose };
+        listener = { session, mode: ctx.mode, lifetime, dispose };
         listeners.set(session, (listeners.get(session) ?? 0) + 1);
         // The inbox address is durable configuration. Only the listener marker is session-scoped.
         process.env.PI_WAKE_ROOT = root;

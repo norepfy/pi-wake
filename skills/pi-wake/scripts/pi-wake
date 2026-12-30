@@ -18,6 +18,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+LAUNCH = os.environ.pop("PI_WAKE_LAUNCH", None)
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 JOB_ID = re.compile(r"[0-9a-f]{16}")
 EVENT_ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
@@ -83,6 +84,9 @@ def ensure_directory(directory):
 
 
 def publish(path, data):
+    # Pair the live registration with the notice, not the public job ID alone.
+    if LAUNCH:
+        data = dict(data, launch=Path(LAUNCH).name)
     # Producers may run concurrently; consumers should only see complete JSON.
     ensure_directory(path.parent)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
@@ -423,7 +427,7 @@ def background(path, destination, label, argv, log):
     finally:
         os.close(reader)
     if message == b"started":
-        return dict(receipt, status="started")
+        return dict(receipt, status="started", wakeId=path.stem)
     if message.startswith(b"error:"):
         return dict(receipt, ok=False, status="failed", error=message[6:].decode("utf-8", "replace"))
     return dict(receipt, ok=False, status="unknown", error="No startup acknowledgment; command may be running")
@@ -497,7 +501,7 @@ def main():
         raise ValueError("date out of range")
     job = dict(id=key, label=args.label, due=due, interval=delay if recurring else 0)
     publish(jobs / f"{key}.json", job)
-    return {"job": job}
+    return {"job": job} if recurring else {"job": job, "wakeId": key}
 
 
 if __name__ == "__main__":
@@ -505,6 +509,12 @@ if __name__ == "__main__":
         result = {"ok": True, **main()}
     except (OSError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc)}
+    wake_id = result.pop("wakeId", None)
+    if wake_id and LAUNCH:
+        try:
+            (Path(LAUNCH) / wake_id).touch(exist_ok=False)
+        except OSError:
+            pass  # The job is still live even if its caller is gone.
     print(json.dumps(result))
     if not result["ok"]:
         raise SystemExit(1)
