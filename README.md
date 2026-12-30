@@ -18,7 +18,7 @@ Requires `python3` (3.8+, stdlib only) and Pi with `node:sqlite`.
 pi install --local git:github.com/norepfy/pi-wake
 ```
 
-Omit `--local` for user scope. For the same package source, the enabled project copy takes precedence in trusted projects. This is the Git source used by `pibuff`. The npm alternative (`pi install --local npm:pi-buff-wake`) at 0.5.2 does not include the `pi:background-events` job ID integration. Use the same source globally and in projects. Before switching sources, remove the old one first in its original scope (`pi remove --local npm:pi-buff-wake` or `pi remove --local git:github.com/norepfy/pi-wake`). For local dev, install a trusted checkout you keep in place: `pi install --local /absolute/path/to/pi-wake`.
+Omit `--local` for user scope. For the same package source, the enabled project copy takes precedence in trusted projects. This is the Git source used by `pibuff`. For npm (`pi install --local npm:pi-buff-wake`), use 0.6.0 or later for `pi:background-events` job ID integration. Use the same source globally and in projects. Before switching sources, remove the old one first in its original scope (`pi remove --local npm:pi-buff-wake` or `pi remove --local git:github.com/norepfy/pi-wake`). For local dev, install a trusted checkout you keep in place: `pi install --local /absolute/path/to/pi-wake`.
 
 ## Quick start
 
@@ -26,8 +26,12 @@ Restart Pi or run `/reload`, then try a reminder:
 
 ```text
 /skill:pi-wake Remind me in 10 minutes to check the build.
-/skill:pi-wake List this session's timers.
+/skill:pi-wake List this session's reminders, including background work.
 ```
+
+Ask to **cancel a reminder** to leave work running, or **stop the task** to request termination. The CLI's `list` returns timers, monitored tasks and queued events. `cancel ID` removes only the notification; muted tasks remain identifiable until completion. It cannot recall an event already offered to Pi or unsubscribe an external source.
+
+For a managed `watch --background`, `stop ID` asks its monitor to terminate the command group with SIGTERM. Only `stopped` confirms termination; independently detached work is outside the group. For delegated tasks, match the ID to `wakeId` in `delegate status` and use the original parent's `delegate cancel RECEIPT`. Other sources require their own task controls. No notification grants permission to stop work.
 
 Active worker vs offline catchup: while Pi is running (interactive or RPC, one listener per session), it actively polls and wakes the session when the current turn ends—potentially starting a new model turn. If Pi is closed, nothing wakes it automatically; resume the same session later to catch up on missed reminders and events. The `pi:background-events` event lets extensions correlate live notices with job IDs. Neither a notice nor its ID proves completion or grants access.
 

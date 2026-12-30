@@ -1,5 +1,6 @@
 // The inbox contains metadata only. Never treat a producer's event as user input.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type {
     ExtensionAPI, ExtensionContext, MessageEndEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -201,8 +202,9 @@ export default function (pi: ExtensionAPI) {
                 if (!owner || pending || !ready()) return;
                 const events = inboxReady ? queue.events.slice(0, batchSize) : [];
                 const timers = queue.timers.filter(job => job.next <= now).slice(0, batchSize);
-                if (!events.length && !timers.length) return;
-                const items = [...timers, ...events];
+                // External cancellation can race the asynchronous scan.
+                const items = [...timers, ...events].filter(item => existsSync(item.path));
+                if (!items.length) return;
                 const history = previous ??= deliveries(ctx);
                 const prior = items.map(item => history.get(item.key)).find(Boolean);
                 if (prior) {
@@ -254,7 +256,7 @@ export default function (pi: ExtensionAPI) {
                     const queued = [...timers.filter(t => t.next <= cutoff), ...events];
                     const active = sending();
                     const history = previous ??= deliveries(ctx);
-                    const extra = queued.filter(item => !active.has(item.path) && !history.has(item.key));
+                    const extra = queued.filter(item => !active.has(item.path) && !history.has(item.key) && existsSync(item.path));
                     if (extra.length) {
                         const items = [...(batch?.items ?? []), ...extra];
                         const receipt = { session, id: batch?.receipt.id ?? randomUUID(), keys: items.map(i => i.key) };

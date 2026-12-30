@@ -7,8 +7,10 @@ import math
 import os
 import re
 import secrets
+import select
 import selectors
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ from pathlib import Path
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 JOB_ID = re.compile(r"[0-9a-f]{16}")
+EVENT_ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
 MAX_DATE = 8_640_000_000_000_000  # JavaScript Date range
 
 
@@ -56,8 +59,9 @@ def arguments():
         schedule = commands.add_parser(name, help=f"SECONDS [--label NAME] ({hint})")
         schedule.add_argument("seconds", type=float)
         schedule.add_argument("--label", type=label, default="timer", help="short, non-sensitive label")
-    commands.add_parser("list", help="show timers")
-    commands.add_parser("cancel", help="ID (timers only)").add_argument("id")
+    commands.add_parser("list", help="show timers, monitored tasks (including muted) and queued events")
+    commands.add_parser("cancel", help="ID: cancel notification only, never stop work").add_argument("id")
+    commands.add_parser("stop", help="ID: request termination of a local background watch and verify exit").add_argument("id")
     watch = commands.add_parser("watch", help="--label NAME [--background [--log PATH]] -- COMMAND [ARG ...]")
     watch.add_argument("--label", type=label, required=True)
     watch.add_argument("--background", action="store_true", help="detach and report startup (POSIX)")
@@ -121,7 +125,146 @@ def event(source, kind, count=1):
     return dict(source=source, kind=kind, count=count, time=int(time.time()))
 
 
-def start_command(argv):
+def record(path):
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and valid_label(data.get("source")) and isinstance(data.get("kind"), str):
+            if NAME.fullmatch(data["kind"]) and all(type(data.get(k)) is int and 0 < data[k] < 2**53
+                                                    for k in ("time", "count")):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def notices(running, inbox):
+    # Read in publication order; an event that just moved wins over its marker.
+    tasks, events = {}, {}
+    for directory in (running, inbox):
+        for path in sorted(directory.glob("*.json")):
+            key = path.stem
+            if not EVENT_ID.fullmatch(key) or not (data := record(path)):
+                continue
+            muted = (running / path.name).with_suffix(".muted").exists()
+            kind = data["kind"]
+            if directory == running and kind == "watch_lost":
+                manager = data.get("manager")
+                if manager not in ("pi-wake", "agent-delegation"):
+                    manager = None
+                tasks[key] = dict(id=key, label=data["source"], time=data["time"],
+                                  manager=manager, reminder=not muted)
+            elif not muted:
+                tasks.pop(key, None)
+                events[key] = dict(id=key, **{k: data[k] for k in ("source", "kind", "time", "count")})
+    return list(tasks.values()), list(events.values())
+
+
+def cancel_notice(path, destination):
+    # Link only while the producer still owns this ID. If it already moved,
+    # withdraw the queued notice instead. Neither operation touches the task.
+    muted = path.with_suffix(".muted")
+    if record(path):
+        try:
+            os.link(path, muted, follow_symlinks=False)
+        except FileExistsError:
+            raise ValueError("reminder already cancelled")
+        except FileNotFoundError:
+            pass
+        else:
+            if record(path).get("kind") != "watch_lost":
+                path.unlink(missing_ok=True)
+                destination.unlink(missing_ok=True)
+                muted.unlink(missing_ok=True)
+            return
+    if not record(destination):
+        raise ValueError("reminder not found")
+    destination.unlink()
+
+
+def local_socket(path, operation):
+    # AF_UNIX limits the address length, not the directory depth. Both processes
+    # are single threaded. Restore the launch directory before spawning work.
+    cwd = os.getcwd()
+    try:
+        os.chdir(path.parent)
+        operation(path.with_suffix(".sock").name)
+    finally:
+        os.chdir(cwd)
+
+
+def stop_task(path):
+    data = record(path)
+    if data.get("manager") == "agent-delegation":
+        raise ValueError("use agent-delegation status and cancel with the matching receipt")
+    if data.get("kind") != "watch_lost" or data.get("manager") != "pi-wake":
+        raise ValueError("not a managed background watch; no stop requested")
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(4)
+            local_socket(path, client.connect)
+            client.sendall(f"stop {time.monotonic_ns()}\n".encode())
+            with client.makefile("rb") as reply:
+                answer = json.load(reply)
+            return dict(id=path.stem, ok=answer["status"] == "stopped", **answer)
+    except (OSError, ValueError):
+        return dict(id=path.stem, status="unconfirmed", ok=False)
+
+
+def stop_group(child):
+    # Only the monitor signals its unreaped child's isolated group. Never
+    # signal a stored PID or escalate after the leader has exited.
+    if child.poll() is not None:
+        return "exited"
+    deadline = time.monotonic() + 2
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+        child.wait(timeout=2)
+        while True:
+            try:
+                os.killpg(child.pid, 0)
+            except ProcessLookupError:
+                return "stopped" if child.returncode == -signal.SIGTERM else "exited"
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(.05)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "unconfirmed"
+
+
+def wait_background(child, listener):
+    finished = -1
+    while child.poll() is None or select.select([listener], [], [], 0)[0]:
+        if not select.select([listener], [], [], .1)[0]:
+            continue
+        try:
+            client, _ = listener.accept()
+        except ConnectionAbortedError:
+            continue
+        with client:
+            client.settimeout(.25)
+            try:
+                with client.makefile("rb") as request:
+                    match = re.fullmatch(rb"stop (\d{1,20})\n", request.readline(32))
+                if not match or select.select([client], [], [], 0)[0]:
+                    continue  # Disconnected while the request was queued.
+                sent = int(match[1])
+                if not 0 <= time.monotonic_ns() - sent < 4_000_000_000:
+                    continue
+                # Concurrent callers share one signal and its verified result.
+                if sent > finished:
+                    status = stop_group(child)
+                    finished = time.monotonic_ns()
+                    reply = json.dumps(dict(status=status, exit=child.returncode)).encode()
+                client.sendall(reply)
+            except OSError:
+                pass  # Losing a requester never ends the monitor.
+    return child.returncode
+
+
+def start_command(argv, background):
     child = None
     pending = None
 
@@ -142,7 +285,9 @@ def start_command(argv):
     # The terminal already sends Ctrl-C to the whole foreground process group.
     if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:
         signal.signal(signal.SIGINT, lambda *_: None)
-    child = subprocess.Popen(argv)
+    # The detached monitor remains session leader, outside the command group.
+    # This is a single-threaded fork, including on Python before process_group.
+    child = subprocess.Popen(argv, preexec_fn=os.setpgrp if background else None)
     if pending:
         forward(pending, None)
     return child
@@ -159,10 +304,12 @@ def report_start(fd, error=None):
         os.close(fd)
 
 
-def watch(path, destination, label, argv, ready=None):
+def watch(path, destination, label, argv, ready=None, listener=None):
     # If the monitor dies, the listener can move this exact record to the inbox.
     marker = event(label, "watch_lost")
     marker.update(pid=os.getpid(), started=time.time_ns() // 1_000_000)
+    if ready is not None:
+        marker["manager"] = "pi-wake"
     if sys.platform == "linux":
         try:
             # Field 22 counts ticks since this boot, not since the epoch.
@@ -172,13 +319,16 @@ def watch(path, destination, label, argv, ready=None):
             pass
     registered = False
     try:
+        if listener is not None:
+            listener.listen()
         publish(path, marker)
         registered = True
-        child = start_command(argv)
+        child = start_command(argv, ready is not None)
     except OSError as error:
         if ready is not None:
             if registered:
                 path.unlink()  # On cleanup failure, EOF signals an uncertain outcome.
+                path.with_suffix(".muted").unlink(missing_ok=True)
             report_start(ready, error)
             return 1
         if not registered:
@@ -188,12 +338,23 @@ def watch(path, destination, label, argv, ready=None):
     else:
         if ready is not None:
             report_start(ready)
-        status = child.wait()
+            status = wait_background(child, listener)
+        else:
+            status = child.wait()
         if status < 0:
             status = 128 - status
     try:
         # Replace before moving: even after a crash there is only one record.
         publish(path, event(label, f"exit_{status}"))
+        muted = path.with_suffix(".muted")
+        if muted.exists():
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                # The listener moved the exit and owns suppression now.
+                return status
+            muted.unlink(missing_ok=True)
+            return status
         ensure_directory(destination.parent)
         try:
             path.replace(destination)
@@ -233,7 +394,17 @@ def background(path, destination, label, argv, log):
                 limit = os.sysconf("SC_OPEN_MAX")
             os.closerange(3, writer)
             os.closerange(writer + 1, limit)
-            status = watch(path, destination, label, argv, writer)
+            with socket.socket(socket.AF_UNIX) as listener:
+                try:
+                    ensure_directory(path.parent)
+                    local_socket(path, listener.bind)
+                except OSError as error:
+                    report_start(writer, error)
+                else:
+                    try:
+                        status = watch(path, destination, label, argv, writer, listener)
+                    finally:
+                        path.with_suffix(".sock").unlink(missing_ok=True)
         finally:
             os._exit(status)
 
@@ -273,20 +444,30 @@ def main():
     root = Path.home() / (os.environ.get("PI_WAKE_ROOT") or ".cache/pi-wake")
     jobs = root / "jobs" / session
 
+    running = root / "running" / session
+    inbox = root / "inbox" / session
     if args.command == "list":
-        return {"jobs": sorted(list_jobs(jobs), key=lambda j: (j["due"], j["id"]))}
-    if args.command == "cancel":
-        if not JOB_ID.fullmatch(args.id):
-            raise ValueError("invalid job id")
-        path = jobs / f"{args.id}.json"
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("job not found")
-        path.unlink()
-        path.with_suffix(".json.ack").unlink(missing_ok=True)
-        return {"id": args.id}
+        tasks, events = notices(running, inbox)
+        return {"jobs": sorted(list_jobs(jobs), key=lambda j: (j["due"], j["id"])),
+                "tasks": tasks, "events": events}
+    if args.command in ("cancel", "stop"):
+        if not EVENT_ID.fullmatch(args.id):
+            raise ValueError("invalid id")
+        name = f"{args.id}.json"
+        if args.command == "stop":
+            return stop_task(running / name)
+        path = jobs / name
+        if JOB_ID.fullmatch(args.id) and not path.is_symlink() and path.is_file():
+            if (running / name).exists() or (inbox / name).exists():
+                raise ValueError("ambiguous id")
+            path.unlink()
+            path.with_suffix(".json.ack").unlink(missing_ok=True)
+            return {"id": args.id}
+        cancel_notice(running / name, inbox / name)
+        return {"id": args.id, "status": "reminder_cancelled"}
 
     key = secrets.token_hex(8)
-    destination = root / "inbox" / session / f"{key}.json"
+    destination = inbox / f"{key}.json"
     if args.command == "emit":
         if not 0 < args.count < 2**53:
             raise ValueError("count must be a positive safe integer")
@@ -298,7 +479,7 @@ def main():
         argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not argv:
             raise ValueError("expected -- COMMAND [ARG ...]")
-        path = root / "running" / session / f"{key}.json"
+        path = running / f"{key}.json"
         if args.background:
             return background(path, destination, args.label, argv, args.log)
         if args.log is not None:

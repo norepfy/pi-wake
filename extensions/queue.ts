@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -97,7 +97,14 @@ async function readTimer(path: string): Promise<Timer | undefined> {
         text: `timer ${label} (job ${id}) due ${new Date(next).toISOString()}` };
 }
 
-async function readEvent(path: string): Promise<Notice | undefined> {
+async function readEvent(path: string, running: string): Promise<Notice | undefined> {
+    // Also covers a monitor lost during cancellation or publication.
+    const muted = join(running, basename(path, ".json") + ".muted");
+    if (existsSync(muted)) {
+        await unlink(path);
+        await unlink(muted);
+        return;
+    }
     const { source, kind, count, time, channel, next, pid } = JSON.parse(await readFile(path, "utf8"));
     const exit = /^exit_\d+$/.test(kind);
     if (!validName(kind) || !positive(count) || !positive(time)) return;
@@ -205,7 +212,7 @@ export function sessionQueue(session: string) {
                 const cached = future.get(path);
                 return cached && cached.next > now ? cached : readTimer(path);
             }),
-            inboxLimit ? collect(inbox, readEvent, inboxLimit) : [],
+            inboxLimit ? collect(inbox, path => readEvent(path, runningDir), inboxLimit) : [],
             collect(runningDir, path => readRunning(path, inbox)),
         ]);
         future = new Map(timers.filter(t => t.next > now).map(t => [t.path, t]));

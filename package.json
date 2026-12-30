@@ -1,6 +1,6 @@
 {
   "name": "pi-buff-wake",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Deliver timers and background events to the originating Pi session.",
   "license": "MIT",
   "repository": {

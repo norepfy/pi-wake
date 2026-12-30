@@ -18,7 +18,7 @@
 pi install --local git:github.com/norepfy/pi-wake
 ```
 
-去掉 `--local` 即为用户级安装。同一来源可同时安装到两个范围，受信任项目中已启用的项目版优先。以上是 `pibuff` 使用的 Git 来源。npm 版（`pi install --local npm:pi-buff-wake`）的 0.5.2 不含 `pi:background-events` 任务 ID 联动。全局和项目请用同一来源。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
+去掉 `--local` 即为用户级安装。同一来源可同时安装到两个范围，受信任项目中已启用的项目版优先。以上是 `pibuff` 使用的 Git 来源。使用 npm 版（`pi install --local npm:pi-buff-wake`）时，`pi:background-events` 任务 ID 联动需要 0.6.0 或更新版本。全局和项目请用同一来源。切换来源前，请先在原安装范围移除旧来源（`pi remove --local npm:pi-buff-wake` 或 `pi remove --local git:github.com/norepfy/pi-wake`）。本地开发可安装并保留可信工作树：`pi install --local /absolute/path/to/pi-wake`。
 
 ## 快速开始
 
@@ -26,8 +26,12 @@ pi install --local git:github.com/norepfy/pi-wake
 
 ```text
 /skill:pi-wake 10 分钟后提醒我检查构建结果。
-/skill:pi-wake 列出当前会话的定时器。
+/skill:pi-wake 列出本会话的全部提醒，包括后台任务完成通知。
 ```
+
+说**取消提醒**，任务会继续运行；说**停止任务**，才会尝试终止任务。`list` 列出定时器、监听中的任务和排队事件。`cancel ID` 只取消通知，静音后的任务仍可查到，直到任务结束。已交给 Pi 的通知可能仍会送达，取消单条事件也不会退订外部来源。
+
+对于受管的 `watch --background`，`stop ID` 请求监控进程向命令进程组发送 SIGTERM。只有 `stopped` 表示已确认停止，自行脱离进程组的工作不在此范围。委派任务按 ID 匹配 `delegate status` 的 `wakeId`，由原会话执行 `delegate cancel RECEIPT`。其他来源需使用各自的任务管理能力。通知本身不授予停止任务的权限。
 
 **活跃监听与离线补收**：Pi 运行期间（交互或 RPC 模式，每会话仅一个监听实例），会在当前轮次结束后主动轮询并唤醒会话（可能触发新一轮模型调用）。Pi 关闭后不会自动唤醒；恢复同一会话即可补收错过的提醒和事件。扩展可通过 `pi:background-events` 关联本次通知与任务 ID。通知和 ID 都不能证明任务完成，也不授予权限。
 
