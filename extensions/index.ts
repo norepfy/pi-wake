@@ -97,6 +97,7 @@ export default function (pi: ExtensionAPI) {
     // Only that live object can report completion, once, at message_start.
     let openMenu: (() => Promise<void>) | undefined;
     let onSettled: ((aborted: boolean) => Promise<void>) | undefined;
+    let running = false;
     let listener: { session: string; mode: ExtensionContext["mode"]; lifetime: ReturnType<typeof sessionQueue>["lifetime"]; dispose(): void } | undefined;
 
     // The main editor is empty during other extensions' dialogs. Pi emits
@@ -139,10 +140,11 @@ export default function (pi: ExtensionAPI) {
         openMenu = undefined;
         onSettled = undefined;
         pending = undefined;
+        running = false;
     }
 
     pi.registerCommand("wake", {
-        description: "Inspect running tasks and pending events, or manage timers",
+        description: "Inspect reminders and pending events, or cancel timers",
         async handler(_args, ctx) {
             if (openMenu) await openMenu();
             else if (ctx.hasUI) ctx.ui.notify("The wake menu requires an interactive Pi session.", "warning");
@@ -192,6 +194,7 @@ export default function (pi: ExtensionAPI) {
         let previous: ReturnType<typeof deliveries> | undefined;
         const current = () => listener?.dispose === dispose && ctx.sessionManager.getSessionId() === session;
 
+        const startedAt = Date.now();
         let scanning = false;
         let merging = false;
         let nextInbox = 0;
@@ -200,10 +203,13 @@ export default function (pi: ExtensionAPI) {
         let revision = 0;
         const sending = () => new Set(pending?.items.map(item => item.path));
 
-        // Custom messages bypass the editor. Only submitted work and dialogs block delivery.
-        const ready = () => !menu && prompts === 0 && ctx.isIdle() && !ctx.hasPendingMessages();
+        // Custom messages bypass the editor, preserving drafts and cursor.
+        // Manual compaction and branch summaries are busy but cannot accept steering;
+        // while a turn is running, steer joins it per Pi's settings.
+        const ready = (steer = false) => !menu && prompts === 0 &&
+            (ctx.isIdle() ? !running && !ctx.hasPendingMessages() : steer && running);
         async function poll() {
-            if (scanning || merging || !current() || (!interactive && !ready())) return;
+            if (scanning || merging || !current() || (!interactive && !ready(true))) return;
             const version = revision;
             scanning = true;
             try {
@@ -220,7 +226,7 @@ export default function (pi: ExtensionAPI) {
                 if (!owner && !interactive) return;
                 const now = Date.now();
                 const inboxReady = now >= nextInbox;
-                const queue = await readQueue(interactive ? batchSize + 1 : inboxReady ? batchSize : 0);
+                const queue = await readQueue(interactive ? batchSize + 1 : inboxReady ? batchSize : 0, owner ? startedAt : 0);
                 // Discard scans spanning a cancellation, session change or acknowledgement.
                 if (version !== revision || delivery !== pending || !current()) return;
                 if (interactive) {
@@ -230,7 +236,7 @@ export default function (pi: ExtensionAPI) {
                         status = next;
                     }
                 }
-                if (!owner || pending || !ready()) return;
+                if (!owner || pending || !ready(true)) return;
                 const events = inboxReady ? queue.events.slice(0, batchSize) : [];
                 const timers = queue.timers.filter(job => job.next <= now).slice(0, batchSize);
                 // External cancellation can race the asynchronous scan.
@@ -263,8 +269,10 @@ export default function (pi: ExtensionAPI) {
                 try {
                     // A job ID correlates a live delivery; it grants no permissions.
                     pi.events.emit?.("pi:background-events", { ctx, details: receipt, ids: items.map(item => item.id),
-                        launch: items.length === 1 ? items[0].launch : undefined });
-                    pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+                        launch: items.length === 1 ? items[0].launch : undefined,
+                        // Only a real recurring schedule supplies an occurrence, never inbox metadata.
+                        tick: items.length === 1 && items[0].interval ? items[0].next : undefined });
+                    pi.sendMessage(message, { triggerTurn: true, deliverAs: "steer" });
                 } catch {
                     pending = undefined; // Synchronous rejection: leave the files queued.
                 }
@@ -344,6 +352,7 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.on("agent_start", () => {
+        running = true;
         if (pending?.phase === "sent") pending.started = true;
     });
 
@@ -356,7 +365,11 @@ export default function (pi: ExtensionAPI) {
         }
     });
 
-    pi.on("agent_settled", ({ aborted }) => onSettled?.(aborted));
+    pi.on("agent_settled", ({ aborted }) => {
+        running = false;
+        return onSettled?.(aborted);
+    });
+    pi.on("session_tree", () => { running = false; });
     pi.on("session_shutdown", (_event, ctx) => {
         // A reload can beat the next idle poll. Journal before releasing ownership.
         const flush = pending?.phase === "unmatched" ? settle(ctx) : undefined;

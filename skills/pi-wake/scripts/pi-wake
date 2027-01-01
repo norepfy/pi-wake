@@ -52,7 +52,7 @@ def arguments():
     parser = Parser(
         description="Current session. Use short, non-sensitive names.",
         epilog="watch waits by default; completion reports exit_N. Background (POSIX) "
-               "discards output unless logged to a new file. 'started' confirms launch only, "
+               "discards stdout and stderr. 'started' confirms launch only, "
                "not completion. 'unknown' may still be running; don't retry blindly.",
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", title="Commands", required=True)
@@ -60,13 +60,11 @@ def arguments():
         schedule = commands.add_parser(name, help=f"SECONDS [--label NAME] ({hint})")
         schedule.add_argument("seconds", type=float)
         schedule.add_argument("--label", type=label, default="timer", help="short, non-sensitive label")
-    commands.add_parser("list", help="show timers, monitored tasks (including muted) and queued events")
-    commands.add_parser("cancel", help="ID: cancel notification only, never stop work").add_argument("id")
-    commands.add_parser("stop", help="ID: request termination of a local background watch and verify exit").add_argument("id")
-    watch = commands.add_parser("watch", help="--label NAME [--background [--log PATH]] -- COMMAND [ARG ...]")
+    commands.add_parser("list", help="show timers, monitored tasks and queued events")
+    commands.add_parser("cancel", help="ID: cancel reminder; also stops a pi-wake background monitor").add_argument("id")
+    watch = commands.add_parser("watch", help="--label NAME [--background] -- COMMAND [ARG ...]")
     watch.add_argument("--label", type=label, required=True)
     watch.add_argument("--background", action="store_true", help="detach and report startup (POSIX)")
-    watch.add_argument("--log", metavar="PATH", help="new file for background stdout and stderr (default: discard)")
     watch.add_argument("argv", nargs=argparse.REMAINDER, help="-- COMMAND [ARG ...]")
     emit = commands.add_parser("emit", help="[--source NAME] [--kind NAME] [--count N] (standalone event)")
     emit.add_argument("--source", type=identifier, default="local")
@@ -155,7 +153,7 @@ def notices(running, inbox):
             kind = data["kind"]
             if directory == running and kind == "watch_lost":
                 manager = data.get("manager")
-                if manager not in ("pi-wake", "agent-delegation"):
+                if not (isinstance(manager, str) and NAME.fullmatch(manager)):
                     manager = None
                 tasks[key] = dict(id=key, label=data["source"], time=data["time"],
                                   manager=manager, reminder=not muted)
@@ -200,10 +198,8 @@ def local_socket(path, operation):
 
 def stop_task(path):
     data = record(path)
-    if data.get("manager") == "agent-delegation":
-        raise ValueError("use agent-delegation status and cancel with the matching receipt")
     if data.get("kind") != "watch_lost" or data.get("manager") != "pi-wake":
-        raise ValueError("not a managed background watch; no stop requested")
+        raise ValueError("not a managed pi-wake background watch; no stop requested")
     try:
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(4)
@@ -238,8 +234,9 @@ def stop_group(child):
     return "unconfirmed"
 
 
-def wait_background(child, listener):
+def wait_background(child, listener, path):
     finished = -1
+    muted = path.with_suffix(".muted")
     while child.poll() is None or select.select([listener], [], [], 0)[0]:
         if not select.select([listener], [], [], .1)[0]:
             continue
@@ -258,8 +255,16 @@ def wait_background(child, listener):
                 if not 0 <= time.monotonic_ns() - sent < 4_000_000_000:
                     continue
                 # Concurrent callers share one signal and its verified result.
+                # Mute only inside the monitor after the control handshake succeeds,
+                # so a caller killed before sending can never silently mute an active job.
                 if sent > finished:
+                    try:
+                        os.link(path, muted, follow_symlinks=False)
+                    except (FileExistsError, FileNotFoundError):
+                        pass
                     status = stop_group(child)
+                    if status not in ("stopped", "exited"):
+                        muted.unlink(missing_ok=True)
                     finished = time.monotonic_ns()
                     reply = json.dumps(dict(status=status, exit=child.returncode)).encode()
                 client.sendall(reply)
@@ -342,7 +347,7 @@ def watch(path, destination, label, argv, ready=None, listener=None):
     else:
         if ready is not None:
             report_start(ready)
-            status = wait_background(child, listener)
+            status = wait_background(child, listener, path)
         else:
             status = child.wait()
         if status < 0:
@@ -371,14 +376,10 @@ def watch(path, destination, label, argv, ready=None, listener=None):
     return status
 
 
-def background(path, destination, label, argv, log):
+def background(path, destination, label, argv):
     if os.name != "posix":
         raise ValueError("--background requires POSIX")
     null = os.open(os.devnull, os.O_RDWR)
-    output = null
-    if log is not None:
-        log = str(Path(log).absolute())
-        output = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 
     reader, writer = os.pipe()
     previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -388,8 +389,8 @@ def background(path, destination, label, argv, log):
         try:
             os.setsid()
             os.dup2(null, 0)
-            os.dup2(output, 1)
-            os.dup2(output, 2)
+            os.dup2(null, 1)
+            os.dup2(null, 2)
             # Keep stdio and the non-inheritable startup pipe. The soft limit
             # can be hundreds of thousands of fds, even for a tiny CLI.
             try:
@@ -415,9 +416,7 @@ def background(path, destination, label, argv, log):
     signal.signal(signal.SIGHUP, previous)
     os.close(writer)
     os.close(null)
-    if output != null:
-        os.close(output)
-    receipt = {"id": path.stem, "pid": pid, "log": log}
+    receipt = {"id": path.stem, "pid": pid}
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(reader, selectors.EVENT_READ)
@@ -431,6 +430,16 @@ def background(path, destination, label, argv, log):
     if message.startswith(b"error:"):
         return dict(receipt, ok=False, status="failed", error=message[6:].decode("utf-8", "replace"))
     return dict(receipt, ok=False, status="unknown", error="No startup acknowledgment; command may be running")
+
+
+def cancel_managed_watch(path, destination):
+    # The monitor itself owns muting after receiving a valid stop handshake, so a
+    # requester killed before sending never leaves an active reminder muted.
+    result = stop_task(path)
+    if result.get("status") not in ("stopped", "exited"):
+        return dict(result, ok=False, status="unconfirmed", error="monitor did not confirm stop; reminder left active")
+    destination.unlink(missing_ok=True)
+    return dict(result, ok=True, status="cancelled", stop=result["status"])
 
 
 def main():
@@ -454,12 +463,10 @@ def main():
         tasks, events = notices(running, inbox)
         return {"jobs": sorted(list_jobs(jobs), key=lambda j: (j["due"], j["id"])),
                 "tasks": tasks, "events": events}
-    if args.command in ("cancel", "stop"):
+    if args.command == "cancel":
         if not EVENT_ID.fullmatch(args.id):
             raise ValueError("invalid id")
         name = f"{args.id}.json"
-        if args.command == "stop":
-            return stop_task(running / name)
         path = jobs / name
         if JOB_ID.fullmatch(args.id) and not path.is_symlink() and path.is_file():
             if (running / name).exists() or (inbox / name).exists():
@@ -467,6 +474,9 @@ def main():
             path.unlink()
             path.with_suffix(".json.ack").unlink(missing_ok=True)
             return {"id": args.id}
+        data = record(running / name)
+        if data.get("kind") == "watch_lost" and data.get("manager") == "pi-wake":
+            return cancel_managed_watch(running / name, inbox / name)
         cancel_notice(running / name, inbox / name)
         return {"id": args.id, "status": "reminder_cancelled"}
 
@@ -480,14 +490,17 @@ def main():
         return {"id": key, "event": data}
 
     if args.command == "watch":
-        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        if args.argv[:1] == ["--"]:
+            argv = args.argv[1:]
+        elif args.argv and args.argv[0].startswith("-"):
+            raise ValueError(f"unrecognized argument: {args.argv[0]}")
+        else:
+            argv = args.argv
         if not argv:
             raise ValueError("expected -- COMMAND [ARG ...]")
         path = running / f"{key}.json"
         if args.background:
-            return background(path, destination, args.label, argv, args.log)
-        if args.log is not None:
-            raise ValueError("--log requires --background")
+            return background(path, destination, args.label, argv)
         sys.exit(watch(path, destination, args.label, argv))
 
     recurring = args.command == "every"
@@ -501,7 +514,7 @@ def main():
         raise ValueError("date out of range")
     job = dict(id=key, label=args.label, due=due, interval=delay if recurring else 0)
     publish(jobs / f"{key}.json", job)
-    return {"job": job} if recurring else {"job": job, "wakeId": key}
+    return {"job": job, "wakeId": key}
 
 
 if __name__ == "__main__":

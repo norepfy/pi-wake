@@ -25,7 +25,7 @@ export interface Notice {
 
 // Keep schedules immutable: publishing a tick must never recreate a cancelled job.
 // A separate millisecond timestamp works even on coarse-grained filesystems.
-export async function acknowledge(item: Notice, now: number) {
+export async function acknowledge(item: Pick<Notice, "path" | "interval" | "next">, now: number) {
     try {
         if (!item.interval) return await unlink(item.path);
         const ack = item.path + ".ack";
@@ -79,19 +79,25 @@ async function collect<T>(dir: string, read: (path: string) => Promise<T | undef
     return batch;
 }
 
-async function readTimer(path: string): Promise<Timer | undefined> {
+async function readTimer(path: string, cutoff: number): Promise<Timer | undefined> {
     const { id, label, interval, due, launch } = JSON.parse(await readFile(path, "utf8"));
     if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id) || basename(path) !== id + ".json" ||
         !validLabel(label) || !positive(due) || due > 8_640_000_000_000_000 ||
         !Number.isSafeInteger(interval) || (interval !== 0 && interval < 1000)) return;
     let next = due;
     if (interval) {
-        const last = await readFile(path + ".ack", "utf8").then(Number, async error => {
+        let last = await readFile(path + ".ack", "utf8").then(Number, async error => {
             if (error.code !== "ENOENT") throw error;
             await stat(path); // A concurrent cancellation also removes the acknowledgement.
             return 0;
         });
-        if (last >= due) next += (Math.floor((last - due) / interval) + 1) * interval;
+        // Skip only missed periods, never one-offs. Retry a failed acknowledgement next poll.
+        const nextTick = () => last < due ? due : due + (Math.floor((last - due) / interval) + 1) * interval;
+        if (nextTick() <= cutoff) {
+            await acknowledge({ path, interval }, cutoff);
+            last = cutoff;
+        }
+        next = nextTick();
     }
     return { key: `timer:${id}:${next}`, path, id, label, next, interval, launch,
         event: { key: "wake:timer:" + id, state: "progress", time: next },
@@ -207,14 +213,14 @@ export function sessionQueue(session: string) {
         }
     }
 
-    async function readQueue(inboxLimit = Infinity): Promise<Queue> {
+    async function readQueue(inboxLimit = Infinity, cutoff = 0): Promise<Queue> {
         // Schedules are immutable. Re-list names for cancellations, and always
         // re-read due jobs (including .ack) before admitting them for delivery.
         const now = Date.now();
         const [timers, events, running] = await Promise.all([
             collect(jobs, async path => {
                 const cached = future.get(path);
-                return cached && cached.next > now ? cached : readTimer(path);
+                return cached && cached.next > now ? cached : readTimer(path, cutoff);
             }),
             inboxLimit ? collect(inbox, path => readEvent(path, runningDir), inboxLimit) : [],
             collect(runningDir, path => readRunning(path, inbox)),
